@@ -1071,6 +1071,10 @@ class TeamChannelManager:
         pushes: list[tuple[dict, list[int]]] = []
         plans: list[tuple[dict, Any, list]] = []
         with self._db_factory() as conn:
+            # Scoped to this connection. The managed-team ruleset does not
+            # depend on the team, so the factory resolves it once into this
+            # cache instead of once per team (#1196).
+            ordering_cache: dict = {}
             for team in list_enabled_managed_teams(conn):
                 if not team.get("dispatcharr_channel_id"):
                     continue
@@ -1085,10 +1089,10 @@ class TeamChannelManager:
                     team.get("primary_league"),
                     managed_team=ManagedTeamContext(
                         provider_team_id=team.get("provider_team_id"),
-                        sport=team.get("sport"),
                         team_name=team.get("team_name"),
                         team_abbrev=team.get("team_abbrev"),
                     ),
+                    cache=ordering_cache,
                 )
                 plans.append((team, service, rows))
 

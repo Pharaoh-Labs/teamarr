@@ -679,6 +679,9 @@ CREATE TABLE IF NOT EXISTS managed_team_stream_ordering_scope (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+-- The singleton row; the reader never writes (#1196).
+INSERT OR IGNORE INTO managed_team_stream_ordering_scope (id) VALUES (1);
+
 -- Insert default settings
 INSERT OR IGNORE INTO settings (id) VALUES (1);
 
