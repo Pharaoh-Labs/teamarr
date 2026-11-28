@@ -558,7 +558,6 @@ def get_managed_channel_streams(channel_id: int):
                 conn,
                 managed_team=ManagedTeamContext(
                     provider_team_id=team_channel["provider_team_id"],
-                    sport=team_channel["sport"],
                     team_name=team_channel["team_name"],
                     team_abbrev=team_channel["team_abbrev"],
                 ),

@@ -109,7 +109,6 @@ class ManagedTeamContext:
     """Identity of the persistent team channel being ordered."""
 
     provider_team_id: str | None = None
-    sport: str | None = None
     team_name: str | None = None
     team_abbrev: str | None = None
 
@@ -525,6 +524,23 @@ class StreamOrderingService:
         pattern = self._channel_team_feed_pattern()
         return pattern is not None and bool(pattern.search(stream.stream_name))
 
+    @staticmethod
+    def _compile_team_feed_pattern(terms) -> re.Pattern:
+        """The one team-feed regex, for an explicit team rule and ``[channel team]``.
+
+        Both paths used to carry their own copy (#1196). Longest terms first so
+        the engine prefers the more specific match. Raises ``re.error``.
+        """
+        team_alt = "|".join(sorted(terms, key=len, reverse=True))
+        return re.compile(
+            r"(?i)(?=.*\b(?P<team>" + team_alt + r")\b)"
+            r"(?:.*(?:vs|at|@).*(?P=team).*(?:home|\(home\)|cam\s*0?1)"
+            r"|.*(?P=team).*(?:vs|at|@).*(?:away|cam\s*0?2)"
+            r"|.*\((?P=team)\s+(?:feed|in[-\s]?arena)\b.*"
+            r"|.*home\s*feed.*:\s*\S+\s+(?:vs|at|@)\s+(?P=team)\b"
+            r"|.*away\s*feed.*:\s*(?P=team)\s+(?:vs|at|@)\s+\S+)"
+        )
+
     def _channel_team_feed_pattern(self) -> re.Pattern | None:
         """Build the name fallback for ``[channel team]`` from owner metadata."""
         cache_key = CHANNEL_TEAM_SELECTOR
@@ -541,15 +557,7 @@ class StreamOrderingService:
             self._team_feed_patterns[cache_key] = None
             return None
         try:
-            team_alt = "|".join(sorted(terms, key=len, reverse=True))
-            pattern = re.compile(
-                r"(?i)(?=.*\b(?P<team>" + team_alt + r")\b)"
-                r"(?:.*(?:vs|at|@).*(?P=team).*(?:home|\(home\)|cam\s*0?1)"
-                r"|.*(?P=team).*(?:vs|at|@).*(?:away|cam\s*0?2)"
-                r"|.*\((?P=team)\s+(?:feed|in[-\s]?arena)\b.*"
-                r"|.*home\s*feed.*:\s*\S+\s+(?:vs|at|@)\s+(?P=team)\b"
-                r"|.*away\s*feed.*:\s*(?P=team)\s+(?:vs|at|@)\s+\S+)"
-            )
+            pattern = self._compile_team_feed_pattern(terms)
         except re.error as exc:
             logger.warning("[STREAM_ORDER] Failed to compile channel-team feed pattern: %s", exc)
             pattern = None
@@ -1024,19 +1032,9 @@ class StreamOrderingService:
             self._team_feed_patterns[rule_value] = None
             return None
 
-        # Longest terms first so the engine prefers more-specific matches
-        team_alt = "|".join(sorted(terms, key=len, reverse=True))
-        pattern_str = (
-            r"(?i)(?=.*\b(?P<team>" + team_alt + r")\b)"
-            r"(?:.*(?:vs|at|@).*(?P=team).*(?:home|\(home\)|cam\s*0?1)"
-            r"|.*(?P=team).*(?:vs|at|@).*(?:away|cam\s*0?2)"
-            r"|.*\((?P=team)\s+(?:feed|in[-\s]?arena)\b.*"
-            r"|.*home\s*feed.*:\s*\S+\s+(?:vs|at|@)\s+(?P=team)\b"
-            r"|.*away\s*feed.*:\s*(?P=team)\s+(?:vs|at|@)\s+\S+)"
-        )
         pattern: re.Pattern | None = None
         try:
-            pattern = re.compile(pattern_str)
+            pattern = self._compile_team_feed_pattern(terms)
             logger.debug(
                 "[STREAM_ORDER] Built team_feed pattern (value=%r) from %d teams (%d terms)",
                 rule_value,
@@ -1093,6 +1091,11 @@ def uses_stats_rules(service: Any) -> bool:
     return any(getattr(rule, "type", None) == "stats_metric" for rule in rules)
 
 
+# Cache slot for the managed-team ruleset; a string can never collide with the
+# (sport, league, context, managed_team) tuples the services are keyed on.
+_MANAGED_TEAM_RULES_KEY = "managed_team_rules"
+
+
 def get_stream_ordering_service(
     conn: Connection,
     sport: str | None = None,
@@ -1109,7 +1112,7 @@ def get_stream_ordering_service(
         sport / league: The channel's, to pick its scoped ruleset
         context: The channel's game, for "Only when" rule conditions (#539)
         managed_team: The persistent team-channel owner. Its fixed scope takes
-            precedence over sport and league scopes.
+            precedence over sport and league scopes, which are then not read.
 
     Returns:
         Configured StreamOrderingService
@@ -1126,7 +1129,14 @@ def get_stream_ordering_service(
         return cache[key]
 
     if managed_team:
-        rules, _ = resolve_managed_team_stream_ordering_rules(conn)
+        # One fixed ruleset for every managed team: resolved once per cache,
+        # not once per team (#1196).
+        if cache is not None and _MANAGED_TEAM_RULES_KEY in cache:
+            rules = cache[_MANAGED_TEAM_RULES_KEY]
+        else:
+            rules, _ = resolve_managed_team_stream_ordering_rules(conn)
+            if cache is not None:
+                cache[_MANAGED_TEAM_RULES_KEY] = rules
     else:
         rules, _ = resolve_stream_ordering_rules(conn, sport, league)
     service = StreamOrderingService(

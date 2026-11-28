@@ -964,6 +964,12 @@ export function StreamOrderingManager() {
   if (activeTab !== "global" && !isManagedTeamScope && !activeScope && !scopesLoading) {
     setActiveTab("global")
   }
+  // The managed-team tab exists only while a managed team channel does. Once
+  // the last one is disabled the tab is gone, so the editor must not stay on
+  // it (#1196). Undefined = still loading, which is not "no channels".
+  if (isManagedTeamScope && managedTeamScope && !managedTeamScope.has_managed_channels) {
+    setActiveTab("global")
+  }
 
   // Extract unique M3U account names and group names from groups
   const { m3uAccounts, groupNames } = useMemo(() => {

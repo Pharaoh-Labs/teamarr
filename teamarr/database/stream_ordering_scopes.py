@@ -161,13 +161,18 @@ def delete_stream_ordering_scope(conn: Connection, ruleset_id: int) -> bool:
 
 
 def get_managed_team_stream_ordering_scope(conn: Connection) -> ManagedTeamStreamOrderingScope:
-    """Return the fixed managed-team ruleset, creating its default row lazily."""
-    conn.execute("INSERT OR IGNORE INTO managed_team_stream_ordering_scope (id) VALUES (1)")
+    """Return the fixed managed-team ruleset.
+
+    A pure read (#1196): ``schema.sql`` seeds the singleton row, and a database
+    without it reads as the column defaults. It used to ``INSERT OR IGNORE`` on
+    every call, a write once per team per run.
+    """
     row = conn.execute(
         "SELECT rules, use_global_scoring, use_global_priority "
         "FROM managed_team_stream_ordering_scope WHERE id = 1"
     ).fetchone()
-    assert row is not None
+    if row is None:
+        return ManagedTeamStreamOrderingScope()
     return ManagedTeamStreamOrderingScope(
         rules=json.loads(row["rules"] or "[]"),
         use_global_scoring=bool(row["use_global_scoring"]),

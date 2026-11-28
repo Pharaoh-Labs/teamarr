@@ -231,7 +231,6 @@ class TestChannelTeamSelector:
             [StreamOrderingRule("team_feed", CHANNEL_TEAM_SELECTOR, 1)],
             managed_team=ManagedTeamContext(
                 provider_team_id="16",
-                sport="baseball",
                 team_name="Chicago Cubs",
                 team_abbrev="CHC",
             ),
@@ -255,7 +254,7 @@ class TestChannelTeamSelector:
     def test_inverted_selector_demotes_identified_opponents_only(self):
         service = StreamOrderingService(
             [StreamOrderingRule("not_team_feed", CHANNEL_TEAM_SELECTOR, 99)],
-            managed_team=ManagedTeamContext(provider_team_id="16", sport="baseball"),
+            managed_team=ManagedTeamContext(provider_team_id="16"),
         )
         opponent = _stream("Pirates feed")
         opponent.feed_team_id = "23"
@@ -1192,3 +1191,65 @@ class TestAudioChannelsMetric:
         assert (
             rule.compute_priority(self._stream({"audio_channels": "stereo"})) == NO_MATCH_PRIORITY
         )
+
+
+class TestManagedTeamCleanups:
+    """#1196: a pure scope read, one rule lookup per run, one feed regex."""
+
+    def test_reading_the_scope_does_not_write(self, seeded_db):
+        from teamarr.database.stream_ordering_scopes import (
+            get_managed_team_stream_ordering_scope,
+        )
+
+        seeded_db.commit()
+        before = seeded_db.total_changes
+        scope = get_managed_team_stream_ordering_scope(seeded_db)
+        assert seeded_db.total_changes == before
+        assert (scope.rules, scope.use_global_scoring, scope.use_global_priority) == (
+            [],
+            True,
+            True,
+        )
+
+    def test_a_database_without_the_row_reads_as_the_defaults(self, seeded_db):
+        from teamarr.database.stream_ordering_scopes import (
+            get_managed_team_stream_ordering_scope,
+        )
+
+        seeded_db.execute("DELETE FROM managed_team_stream_ordering_scope")
+        scope = get_managed_team_stream_ordering_scope(seeded_db)
+        assert (scope.rules, scope.use_global_scoring, scope.use_global_priority) == (
+            [],
+            True,
+            True,
+        )
+        assert seeded_db.execute(
+            "SELECT COUNT(*) FROM managed_team_stream_ordering_scope"
+        ).fetchone()[0] == 0
+
+    def test_the_ruleset_is_resolved_once_for_all_teams(self, seeded_db, monkeypatch):
+        from teamarr.database import stream_ordering_scopes
+        from teamarr.services.stream_ordering import get_stream_ordering_service
+
+        calls = []
+        real = stream_ordering_scopes.resolve_managed_team_stream_ordering_rules
+        monkeypatch.setattr(
+            stream_ordering_scopes,
+            "resolve_managed_team_stream_ordering_rules",
+            lambda conn: calls.append(1) or real(conn),
+        )
+        cache: dict = {}
+        services = [
+            get_stream_ordering_service(
+                seeded_db, managed_team=ManagedTeamContext(provider_team_id=team), cache=cache
+            )
+            for team in ("16", "23", "16")
+        ]
+        assert len(calls) == 1
+        assert services[0] is services[2] and services[0] is not services[1]
+
+    def test_both_feed_paths_share_one_compiled_shape(self):
+        pattern = StreamOrderingService._compile_team_feed_pattern({"cubs", "chicago cubs"})
+        assert pattern.search("Pirates at Cubs (Home)")
+        assert pattern.search("(Cubs Feed)")
+        assert not pattern.search("Chicago Cubs at Pittsburgh Pirates")
