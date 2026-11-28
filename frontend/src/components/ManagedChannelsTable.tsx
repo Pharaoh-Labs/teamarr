@@ -722,7 +722,17 @@ const ChannelRow = React.memo(function ChannelRow({
                 <tbody>
                   {(streams ?? []).map((stream) => (
                     <tr key={stream.dispatcharr_stream_id} className="border-t border-border/30">
-                      <td className="py-1 pr-4 font-medium">{stream.stream_name ?? `#${stream.dispatcharr_stream_id}`}</td>
+                      <td className="py-1 pr-4 font-medium">
+                        {stream.stream_name ?? `#${stream.dispatcharr_stream_id}`}
+                        {stream.over_limit && (
+                          <span
+                            className="ml-2 rounded border border-border px-1 py-px text-[10px] font-normal text-muted-foreground"
+                            title="Past the Maximum streams per channel setting, so it is not attached unless it is the stream held at #1 during a live event. It is attached when it ranks inside the limit."
+                          >
+                            over limit
+                          </span>
+                        )}
+                      </td>
                       <td className="py-1 pr-4 text-muted-foreground">{stream.source_group ?? "—"}</td>
                       <td className="py-1 pr-4 text-muted-foreground">{stream.m3u_account_name ?? "—"}</td>
                       <td className="py-1 pr-4"><MethodCell stream={stream} /></td>

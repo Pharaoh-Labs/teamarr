@@ -822,8 +822,17 @@ class ChannelCreator(_LifecycleHost):
             for row in get_channel_streams(conn, channel.id)
             if row.dispatcharr_stream_id in record.added_streams
         }
-        ordered = get_ordered_stream_ids(conn, channel.id)
         remote = record.remote_streams
+        # The feed viewers are watching (slot 1 of a live channel) is outside
+        # the stream limit (#1170), so the limit never takes it off here.
+        live_pinned = (
+            remote[0]
+            if remote
+            and live_pin_enabled(conn)
+            and is_channel_event_live(channel.event_date, channel.scheduled_delete_at)
+            else None
+        )
+        ordered = get_ordered_stream_ids(conn, channel.id, keep=live_pinned)
         if remote is not None and not added_streams:
             # Drift repair adds missing known members to the live list.
             ordered = list(remote) + [sid for sid in ordered if sid in record.drifted_streams]
@@ -835,14 +844,9 @@ class ChannelCreator(_LifecycleHost):
                 ordered = [stream_id for stream_id in ordered if stream_id not in phantoms]
 
         # Keep the feed viewers are watching in slot 1 during a live event.
-        if (
-            remote
-            and remote[0] in ordered
-            and live_pin_enabled(conn)
-            and is_channel_event_live(channel.event_date, channel.scheduled_delete_at)
-        ):
-            ordered.remove(remote[0])
-            ordered.insert(0, remote[0])
+        if live_pinned is not None and live_pinned in ordered:
+            ordered.remove(live_pinned)
+            ordered.insert(0, live_pinned)
 
         # A confirmed phantom purge is durable independently of the PATCH.
         conn.commit()

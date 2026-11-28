@@ -950,6 +950,8 @@ export function StreamOrderingManager() {
   const [hasChanges, setHasChanges] = useState(false)
   // #1187: the live-event #1 pin as a setting (global only; default on).
   const [pinTopWhileLive, setPinTopWhileLive] = useState(true)
+  // #1170: stream limit per channel (global only; 0 = unlimited).
+  const [maxStreams, setMaxStreams] = useState(0)
   const [scopeDraft, setScopeDraft] = useState<ScopeDraft | null>(null)
   const [isImporting, setIsImporting] = useState(false)
   const [exportWarning, setExportWarning] = useState(false)
@@ -1096,6 +1098,7 @@ export function StreamOrderingManager() {
     setUseGlobalScoring(scopedSource?.use_global_scoring ?? false)
     setUseGlobalPriority(scopedSource?.use_global_priority ?? false)
     setPinTopWhileLive(settings?.pin_top_stream_while_live ?? true)
+    setMaxStreams(settings?.max_streams_per_channel ?? 0)
     setHasChanges(false)
   }
 
@@ -1208,6 +1211,7 @@ export function StreamOrderingManager() {
         await updateSettings.mutateAsync({
           rules: serializedRules(),
           pin_top_stream_while_live: pinTopWhileLive,
+          max_streams_per_channel: maxStreams,
         })
       toast.success("Stream ordering rules saved")
       setHasChanges(false)
@@ -1717,6 +1721,27 @@ export function StreamOrderingManager() {
               On: the stream a viewer is watching stays #1 for the whole event. Off: rules can
               move the top stream during the event, for example when a stream checker reports
               better stats.
+            </p>
+            <label className="flex items-center gap-2 text-sm pt-2">
+              Maximum streams per channel
+              <Input
+                type="number"
+                min={0}
+                max={500}
+                value={maxStreams}
+                onChange={(e) => {
+                  const value = Number.parseInt(e.target.value, 10)
+                  setMaxStreams(Number.isNaN(value) ? 0 : Math.min(Math.max(value, 0), 500))
+                  setHasChanges(true)
+                }}
+                className="h-7 w-20"
+              />
+            </label>
+            <p className="text-xs text-muted-foreground">
+              0 = no limit. Otherwise each channel keeps its best streams by the rules above, up
+              to this number, and the rest are held back until they rank higher. The stream
+              kept at #1 during a live event and streams matched by an exception keyword are
+              not counted. Applies to event and team channels.
             </p>
           </div>
         )}

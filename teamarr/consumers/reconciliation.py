@@ -456,6 +456,15 @@ class ChannelReconciler:
         # The live-pin order exemption below is conditional on the setting
         # (#1187); read once per pass.
         pin_enabled = live_pin_enabled(conn)
+        # With a stream limit (#1170) the live-pinned stream is on the channel
+        # outside the count, so it must not read as drift.
+        from teamarr.database.channels.streams import max_streams_per_channel, with_live_pin
+
+        unlimited_streams = (
+            get_all_ordered_stream_ids(conn, max_streams=0)
+            if pin_enabled and max_streams_per_channel(conn) > 0
+            else {}
+        )
         # Full profile catalog, fetched at most once per pass and only if a
         # channel stores the ALL-profiles sentinel (#910).
         profile_catalog: list[set[int] | None] = []
@@ -513,6 +522,16 @@ class ChannelReconciler:
             # what the fix must write.
             db_stream_ids = ordered_streams.get(channel.id, [])
             dispatcharr_stream_ids = list(dispatcharr_channel.streams or ())
+            if (
+                unlimited_streams
+                and dispatcharr_stream_ids
+                and is_channel_event_live(channel.event_date, channel.scheduled_delete_at)
+            ):
+                db_stream_ids = with_live_pin(
+                    db_stream_ids,
+                    unlimited_streams.get(channel.id, []),
+                    dispatcharr_stream_ids[0],
+                )
             if db_stream_ids and db_stream_ids != dispatcharr_stream_ids:
                 # An order-only difference on a LIVE channel is the #232 pin
                 # holding the watched stream at #1 against the DB's rule-truth

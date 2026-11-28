@@ -231,12 +231,16 @@ export interface StreamOrderingSettings {
   rules: StreamOrderingRule[]
   /** #1187: keep a live channel's #1 stream fixed against scheduled runs (#232 pin). */
   pin_top_stream_while_live: boolean
+  /** #1170: most streams kept on one channel after ordering; 0 = unlimited. */
+  max_streams_per_channel: number
 }
 
 export interface StreamOrderingSettingsUpdate {
   rules: StreamOrderingRule[]
   /** Omit to leave the live-pin setting unchanged. */
   pin_top_stream_while_live?: boolean
+  /** Omit to leave the stream limit unchanged; 0 = unlimited. */
+  max_streams_per_channel?: number
 }
 
 export interface StreamOrderingScope {

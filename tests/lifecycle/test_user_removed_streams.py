@@ -412,6 +412,37 @@ def test_drift_fix_still_repairs_a_stream_the_user_did_not_remove(db_factory, se
     assert _pushed_streams(cm) == [[GOOD, BAD]]
 
 
+def test_drift_fix_does_not_push_back_a_stream_the_limit_holds(db_factory, seeded):
+    """#1170: past the stream limit, missing from Dispatcharr is the wanted state."""
+    _, channel_id = seeded
+    cm = _channel_manager([GOOD])
+    service = _lifecycle(cm)
+    service._db_factory = db_factory
+    with db_factory() as conn:
+        conn.execute("UPDATE settings SET max_streams_per_channel = 1 WHERE id = 1")
+        conn.execute(
+            "UPDATE managed_channel_streams SET priority = 1 WHERE dispatcharr_stream_id = ?",
+            (BAD,),
+        )
+        conn.execute(
+            "UPDATE managed_channel_streams SET priority = 0 WHERE dispatcharr_stream_id = ?",
+            (GOOD,),
+        )
+        _sync_settings(service, conn, channel_id, BAD)
+    assert _pushed_streams(cm) == []
+
+
+def test_drift_fix_repairs_a_stream_inside_the_limit(db_factory, seeded):
+    _, channel_id = seeded
+    cm = _channel_manager([GOOD])
+    service = _lifecycle(cm)
+    service._db_factory = db_factory
+    with db_factory() as conn:
+        conn.execute("UPDATE settings SET max_streams_per_channel = 2 WHERE id = 1")
+        _sync_settings(service, conn, channel_id, BAD)
+    assert _pushed_streams(cm) == [[GOOD, BAD]]
+
+
 # ---------------------------------------------------------------------------
 # Gate 3: keyword enforcement
 # ---------------------------------------------------------------------------
