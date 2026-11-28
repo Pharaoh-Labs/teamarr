@@ -96,11 +96,21 @@ class TestApplyStreamCap:
         rows = [(1, False), (2, True), (3, False), (4, True), (5, False)]
         assert apply_stream_cap(rows, 2) == [1, 2, 3, 4]
 
-    def test_the_pinned_stream_is_never_counted_or_dropped(self):
+    def test_the_pinned_stream_is_never_dropped(self):
         rows = [(1, False), (2, False), (3, False), (4, False)]
         assert apply_stream_cap(rows, 2, keep=4) == [1, 2, 4]
-        # Already inside the best N: it still does not use a place.
-        assert apply_stream_cap(rows, 2, keep=1) == [1, 2, 3]
+        # Inside the best N it uses its own place: N streams, not N + 1.
+        assert apply_stream_cap(rows, 2, keep=1) == [1, 2]
+
+    def test_the_pin_and_the_comparisons_agree_on_every_case(self):
+        """The ordering pass (keep) and the audit/reconciliation (with_live_pin)."""
+        rows = [(1, False), (2, True), (3, False), (4, False), (5, False)]
+        active = [stream_id for stream_id, _ in rows]
+        for limit in (1, 2, 3, 10):
+            capped = apply_stream_cap(rows, limit)
+            for pinned in [*active, 99, None]:
+                pushed = apply_stream_cap(rows, limit, keep=pinned)
+                assert sorted(pushed) == sorted(with_live_pin(capped, active, pinned))
 
     def test_with_live_pin_restores_only_a_stream_that_is_ours(self):
         assert with_live_pin([1, 2], [1, 2, 3, 4], 4) == [4, 1, 2]
@@ -223,6 +233,27 @@ class TestOrderingPass:
         _run(db_factory, cm)
 
         assert _pushed(cm) == []
+
+    def test_a_pinned_stream_inside_the_limit_adds_no_extra(self, db_factory, db_conn, caplog):
+        """Found on the first live test: every live channel went to N + 1 and
+        the audit reported each one as a mismatch on every run."""
+        _seed_channel(db_conn, [11, 12, 13, 14], live=True)
+        _set_limit(db_conn, 2)
+        cm = _fake_manager([12, 11, 13, 14])
+
+        _run(db_factory, cm)
+
+        assert _pushed(cm) == [[12, 11]]
+        after = _fake_manager([12, 11])
+        _run(db_factory, after)
+        assert _pushed(after) == []
+        client = MagicMock()
+        with (
+            patch("teamarr.consumers.generation.ChannelManager", return_value=after),
+            caplog.at_level("DEBUG", logger="teamarr.consumers.generation"),
+        ):
+            _run_stream_audit(db_factory, client)
+        assert "MISMATCH" not in caplog.text.replace("ORDER MISMATCH", "")
 
     def test_with_the_pin_off_a_live_channel_is_trimmed_like_any_other(self, db_factory, db_conn):
         _seed_channel(db_conn, [11, 12, 13, 14], live=True)

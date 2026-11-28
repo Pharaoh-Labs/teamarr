@@ -1186,19 +1186,26 @@ def apply_stream_cap(
     ``ordered`` is the channel's active streams in priority order, each with
     whether it is outside the count. The best ``max_streams`` counted streams
     stay; a stream carrying an exception keyword is never counted and never
-    dropped, and neither is ``keep`` (the stream the live-event pin holds at
-    #1, #232). Order is preserved. ``max_streams`` 0 = no limit.
+    dropped. ``keep`` (the stream the live-event pin holds at #1, #232) is
+    never dropped either, but it is counted like any other stream when it
+    ranks inside the limit: a channel holds N streams, and N + 1 only while
+    the stream being watched ranks below them. Counting it as an extra every
+    time put one more stream on every live channel than the audit and
+    reconciliation expected, which they reported as drift on each run (found
+    on the first live test). Order is preserved. ``max_streams`` 0 = no limit.
     """
     if max_streams <= 0:
         return [stream_id for stream_id, _ in ordered]
     kept: list[int] = []
     counted = 0
     for stream_id, outside_count in ordered:
-        if outside_count or stream_id == keep:
+        if outside_count:
             kept.append(stream_id)
         elif counted < max_streams:
             kept.append(stream_id)
             counted += 1
+        elif stream_id == keep:
+            kept.append(stream_id)
     return kept
 
 
@@ -1206,8 +1213,10 @@ def with_live_pin(capped: list[int], active: list[int], remote_top: int | None) 
     """``capped`` with the live-pinned stream restored, for comparing with Dispatcharr.
 
     While an event is live the pin keeps Dispatcharr's slot 1 where it is, and
-    that stream is outside the limit (#1170). A comparison that expected the
-    bare capped list would call it drift. ``active`` is the channel's
+    the limit never drops that stream (#1170). A comparison that expected the
+    bare capped list would call it drift when the stream ranks below the limit.
+    This is the same list ``apply_stream_cap(..., keep=remote_top)`` yields, as
+    a set: the ordering pass and the comparisons must agree. ``active`` is the channel's
     unlimited active list; a slot-1 stream that is not in it is not ours.
     """
     if remote_top is None or remote_top in capped or remote_top not in active:

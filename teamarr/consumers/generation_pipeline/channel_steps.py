@@ -348,7 +348,7 @@ def apply_stream_ordering(
 
             # Phase 2 (serial, database): one scan for the post-update active
             # sets, then decide what actually needs pushing.
-            # The live-pinned stream is outside the stream limit (#1170): it is
+            # The live-pinned stream is never dropped by the stream limit (#1170): it is
             # named here so the limit cannot drop the stream being watched.
             post_order_by_channel = get_all_ordered_stream_ids(
                 conn,
@@ -507,7 +507,7 @@ def run_stream_audit(
         # The pin exemption below is conditional on the setting (#1187).
         pin_enabled = live_pin_enabled(conn)
         # With a stream limit (#1170) the live-pinned stream is on the channel
-        # outside the count; the unlimited lists say whether slot 1 is ours.
+        # even when it ranks below; the unlimited lists say whether slot 1 is ours.
         limited = max_streams_per_channel(conn) > 0
         unlimited_by_channel = (
             get_all_ordered_stream_ids(conn, max_streams=0) if limited and pin_enabled else {}
