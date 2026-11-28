@@ -1159,9 +1159,90 @@ def get_all_channel_streams(
     return grouped
 
 
+def max_streams_per_channel(conn: Connection) -> int:
+    """The stream limit per channel (#1170). 0 = unlimited.
+
+    Read straight from the settings row: the readers below call it once per
+    scan, and a database without the column or the row (older schema, a
+    minimal test fixture) reads as unlimited.
+    """
+    try:
+        row = conn.execute(
+            "SELECT max_streams_per_channel FROM settings WHERE id = 1"
+        ).fetchone()
+    except Exception:  # noqa: BLE001 - an unreadable setting means no limit
+        return 0
+    try:
+        return max(int(row[0] or 0), 0) if row else 0
+    except (TypeError, ValueError):
+        return 0
+
+
+def apply_stream_cap(
+    ordered: list[tuple[int, bool]], max_streams: int, keep: int | None = None
+) -> list[int]:
+    """The streams that stay on a channel under the limit (#1170).
+
+    ``ordered`` is the channel's active streams in priority order, each with
+    whether it is outside the count. The best ``max_streams`` counted streams
+    stay; a stream carrying an exception keyword is never counted and never
+    dropped, and neither is ``keep`` (the stream the live-event pin holds at
+    #1, #232). Order is preserved. ``max_streams`` 0 = no limit.
+    """
+    if max_streams <= 0:
+        return [stream_id for stream_id, _ in ordered]
+    kept: list[int] = []
+    counted = 0
+    for stream_id, outside_count in ordered:
+        if outside_count or stream_id == keep:
+            kept.append(stream_id)
+        elif counted < max_streams:
+            kept.append(stream_id)
+            counted += 1
+    return kept
+
+
+def with_live_pin(capped: list[int], active: list[int], remote_top: int | None) -> list[int]:
+    """``capped`` with the live-pinned stream restored, for comparing with Dispatcharr.
+
+    While an event is live the pin keeps Dispatcharr's slot 1 where it is, and
+    that stream is outside the limit (#1170). A comparison that expected the
+    bare capped list would call it drift. ``active`` is the channel's
+    unlimited active list; a slot-1 stream that is not in it is not ours.
+    """
+    if remote_top is None or remote_top in capped or remote_top not in active:
+        return capped
+    return [remote_top, *capped]
+
+
+def stream_held_back_by_limit(conn: Connection, managed_channel_id: int, stream_id: int) -> bool:
+    """Whether a live stream is off its channel only because of the limit (#1170).
+
+    Such a stream is missing from Dispatcharr on purpose, so a path that
+    repairs "the database has it, Dispatcharr does not" must not push it back.
+    False without a limit, and for a stream that is not active on the channel.
+    """
+    max_streams = max_streams_per_channel(conn)
+    if max_streams <= 0:
+        return False
+    if stream_id in get_ordered_stream_ids(conn, managed_channel_id, max_streams=max_streams):
+        return False
+    return stream_id in get_ordered_stream_ids(conn, managed_channel_id, max_streams=0)
+
+
+# A stream outside the count: it carries an exception keyword (#1170).
+_OUTSIDE_COUNT = (
+    "(managed_channel_streams.exception_keyword IS NOT NULL "
+    "AND managed_channel_streams.exception_keyword != '')"
+)
+
+
 def get_all_ordered_stream_ids(
     conn: Connection,
     now: str | None = None,
+    *,
+    max_streams: int | None = None,
+    keep: dict[int, int] | None = None,
 ) -> dict[int, list[int]]:
     """The ACTIVE, priority-ordered stream ids for every managed channel.
 
@@ -1172,15 +1253,25 @@ def get_all_ordered_stream_ids(
     a long ordering pass could open a window partway through and treat two
     channels sharing a stream inconsistently.
 
+    The stream limit (#1170) is applied here, so every reader of "the set we
+    push" agrees on it. ``max_streams`` None reads the setting; 0 returns the
+    unlimited list. ``keep`` maps a channel to the stream its live pin holds.
+
     Returns:
         ``{managed_channel_id: [dispatcharr_stream_id, ...]}``; channels whose
         active set is empty are absent (callers read them as an empty list).
     """
+    if max_streams is None:
+        max_streams = max_streams_per_channel(conn)
     now_expr = "datetime('now')" if now is None else "?"
     params: tuple = () if now is None else (now, now)
+    # The keyword flag is read only under a limit: with none, every stream
+    # stays and a database without the column reads as before.
+    outside_count = _OUTSIDE_COUNT if max_streams > 0 else "0"
     cursor = conn.execute(
         f"""SELECT managed_channel_streams.managed_channel_id,
-                  managed_channel_streams.dispatcharr_stream_id
+                  managed_channel_streams.dispatcharr_stream_id,
+                  {outside_count}
            FROM managed_channel_streams
            JOIN managed_channels mc ON mc.id = managed_channel_streams.managed_channel_id
            WHERE managed_channel_streams.removed_at IS NULL
@@ -1191,16 +1282,23 @@ def get_all_ordered_stream_ids(
            ORDER BY managed_channel_streams.managed_channel_id, {_STREAM_ORDER}""",
         params,
     )
-    grouped: dict[int, list[int]] = {}
-    for channel_id, stream_id in cursor.fetchall():
-        grouped.setdefault(channel_id, []).append(stream_id)
-    return grouped
+    rows_by_channel: dict[int, list[tuple[int, bool]]] = {}
+    for channel_id, stream_id, outside_count in cursor.fetchall():
+        rows_by_channel.setdefault(channel_id, []).append((stream_id, bool(outside_count)))
+    keep = keep or {}
+    return {
+        channel_id: apply_stream_cap(rows, max_streams, keep.get(channel_id))
+        for channel_id, rows in rows_by_channel.items()
+    }
 
 
 def get_ordered_stream_ids(
     conn: Connection,
     managed_channel_id: int,
     now: str | None = None,
+    *,
+    max_streams: int | None = None,
+    keep: int | None = None,
 ) -> list[int]:
     """Get the ACTIVE stream IDs for a channel in priority order.
 
@@ -1216,18 +1314,25 @@ def get_ordered_stream_ids(
         now: UTC "YYYY-MM-DD HH:MM:SS" timestamp for window gating. Defaults to
             SQLite datetime('now') (UTC). Pass explicitly for deterministic tests
             and to share one instant across a generation run.
+        max_streams: The stream limit (#1170). None reads the setting; 0
+            returns the unlimited list.
+        keep: The stream the live pin holds at #1; never dropped by the limit.
 
     Returns:
         List of dispatcharr_stream_id values in priority order
     """
+    if max_streams is None:
+        max_streams = max_streams_per_channel(conn)
     now_expr = "datetime('now')" if now is None else "?"
     params: tuple = (managed_channel_id,) if now is None else (managed_channel_id, now, now)
+    outside_count = _OUTSIDE_COUNT if max_streams > 0 else "0"
     cursor = conn.execute(
-        f"""SELECT dispatcharr_stream_id FROM managed_channel_streams
+        f"""SELECT dispatcharr_stream_id, {outside_count} FROM managed_channel_streams
            WHERE managed_channel_id = ? AND removed_at IS NULL
              AND (attach_at IS NULL
                   OR (attach_at <= {now_expr} AND {now_expr} < detach_at))
            ORDER BY {_STREAM_ORDER}""",
         params,
     )
-    return [row[0] for row in cursor.fetchall()]
+    rows = [(row[0], bool(row[1])) for row in cursor.fetchall()]
+    return apply_stream_cap(rows, max_streams, keep)

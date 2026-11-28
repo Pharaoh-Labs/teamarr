@@ -66,6 +66,7 @@ class ChannelSyncer(_LifecycleHost):
             stream_removed_by_user,
             update_managed_channel,
         )
+        from teamarr.database.channels.streams import stream_held_back_by_limit
 
         result = StreamProcessResult()
 
@@ -205,6 +206,14 @@ class ChannelSyncer(_LifecycleHost):
                 ):
                     # Not drift: the user took this stream off this channel
                     # (#1173), so Dispatcharr lacking it is the wanted state.
+                    pass
+                elif stream_id not in current_stream_ids and stream_held_back_by_limit(
+                    conn, existing.id, stream_id
+                ):
+                    # Not drift: the stream limit holds it back (#1170). The
+                    # ordering pass attaches it when it ranks inside the limit;
+                    # pushing it here would add it every run for that pass to
+                    # take off again.
                     pass
                 elif stream_id not in current_stream_ids:
                     # Stream drift — Dispatcharr is missing a stream the DB expects.

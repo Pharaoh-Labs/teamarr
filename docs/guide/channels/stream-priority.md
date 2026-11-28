@@ -157,6 +157,23 @@ A **manually triggered** generation run bypasses this pin entirely — that's yo
 
 The pin is a setting: **Keep the top stream fixed once the event starts**, at the bottom of the Global rules, on by default. Switch it off and scheduled runs order the top slot by your rules like every other slot for the whole event. That is the right choice when a stream checker such as Podium or StreamFlow writes fresh [Stream Stats](#rule-types) as streams light up around kickoff and you want the best-measured stream on top as soon as it is known — at the cost that a viewer's stream can change under them mid-event. The dead-or-black release above applies either way, and with the pin off reconciliation and the post-run audit treat a live channel's order like any other.
 
+## Limit the streams on a channel
+
+**Maximum streams per channel**, at the bottom of the Global rules, sets how many streams a channel keeps. The default is `0`, which means no limit.
+
+With a limit of, say, 5, each channel keeps its five best streams by your rules and the rest are held back. Nothing is forgotten: every matched stream stays a candidate, and each run attaches whichever five rank best at that moment. A stream that climbs — a rule you changed, fresh [Stream Stats](#rule-types) from a checker — takes a place, and the one it passed is held back.
+
+Two kinds of stream are not counted and are never held back:
+
+- **The stream kept at #1 during a live event** (see above). The limit never takes the stream somebody is watching off the channel; once the event ends it is ranked like any other.
+- **Streams matched by an exception keyword.** A keyword channel exists to carry exactly those streams.
+
+A time-shared stream from EPG matching counts only while it is inside its attach window. The limit applies to event channels and team channels alike.
+
+In the **Dashboard's Managed Channels table**, a stream that is held back carries an **over limit** badge in the channel's stream list.
+
+This is the setting to use when a stream checker such as Podium or StreamFlow probes every stream on a channel: a big game can collect dozens, and the checker only needs the few you would ever fall back to.
+
 ## Order streams now
 
 The **Order streams now** button at the bottom of the rules page re-sorts every managed channel by the saved rules without running a generation: it pulls fresh Stream Stats from Dispatcharr, re-applies the rules, and pushes only the channels whose order changed. Nothing else runs — no matching, no EPG rebuild, no media-server refresh — so it finishes in seconds. Like a manual generation it bypasses the live-event #1 pin, and it is unavailable while you have unsaved rule edits or a generation is in progress.

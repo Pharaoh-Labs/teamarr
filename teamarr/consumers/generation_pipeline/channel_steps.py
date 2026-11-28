@@ -348,7 +348,17 @@ def apply_stream_ordering(
 
             # Phase 2 (serial, database): one scan for the post-update active
             # sets, then decide what actually needs pushing.
-            post_order_by_channel = get_all_ordered_stream_ids(conn, now=window_now)
+            # The live-pinned stream is outside the stream limit (#1170): it is
+            # named here so the limit cannot drop the stream being watched.
+            post_order_by_channel = get_all_ordered_stream_ids(
+                conn,
+                now=window_now,
+                keep={
+                    plan.channel.id: plan.pinned_top
+                    for plan in plans
+                    if plan.pinned_top is not None
+                },
+            )
             pushes: list[tuple[_OrderingPlan, list[int]]] = []
 
             for plan in plans:
@@ -476,6 +486,7 @@ def run_stream_audit(
     """
     from teamarr.consumers.lifecycle import is_channel_event_live, live_pin_enabled
     from teamarr.database.channels import get_all_managed_channels, get_all_ordered_stream_ids
+    from teamarr.database.channels.streams import max_streams_per_channel, with_live_pin
 
     if not dispatcharr_client:
         return
@@ -495,6 +506,12 @@ def run_stream_audit(
         ordered_by_channel = get_all_ordered_stream_ids(conn)
         # The pin exemption below is conditional on the setting (#1187).
         pin_enabled = live_pin_enabled(conn)
+        # With a stream limit (#1170) the live-pinned stream is on the channel
+        # outside the count; the unlimited lists say whether slot 1 is ours.
+        limited = max_streams_per_channel(conn) > 0
+        unlimited_by_channel = (
+            get_all_ordered_stream_ids(conn, max_streams=0) if limited and pin_enabled else {}
+        )
 
         for channel in channels:
             if not channel.dispatcharr_channel_id:
@@ -524,6 +541,12 @@ def run_stream_audit(
                 continue
 
             d_stream_ids = list(d_channel.streams or ())
+            if unlimited_by_channel and d_stream_ids and is_channel_event_live(
+                channel.event_date, channel.scheduled_delete_at
+            ):
+                db_stream_ids = with_live_pin(
+                    db_stream_ids, unlimited_by_channel.get(channel.id, []), d_stream_ids[0]
+                )
 
             if sorted(db_stream_ids) != sorted(d_stream_ids):
                 mismatches.append(channel.channel_name)

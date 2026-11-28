@@ -185,6 +185,8 @@ export interface ChannelStreamEntry {
   match_method: string | null
   match_type: string | null
   exception_keyword: string | null
+  /** #1170: active, but held off the channel by the stream limit. */
+  over_limit?: boolean
   priority: number            // stored sort key from the last generation run
   expected_priority: number   // recomputed under current rules (for staleness)
   feed_side?: string | null   // 'home' | 'away' | null = unknown (#533); null is a real answer

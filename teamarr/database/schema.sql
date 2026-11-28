@@ -520,6 +520,8 @@ CREATE TABLE IF NOT EXISTS settings (
     stream_ordering_rules JSON DEFAULT '[]',
     -- #1187: live-event #1 pin (#232) is a setting; 0 lets rules reorder slot 1 while live
     pin_top_stream_while_live INTEGER DEFAULT 1,
+    -- #1170: most streams kept on one channel after ordering; 0 = unlimited
+    max_streams_per_channel INTEGER DEFAULT 0,
 
     -- Postponed Event Label
     -- When true, prepends "Postponed: " to channel name, EPG title, subtitle, and description

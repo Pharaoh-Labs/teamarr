@@ -478,6 +478,14 @@ class StreamOrderingSettingsModel(BaseModel):
             "False lets the rules reorder slot 1 during the event (#1187)."
         ),
     )
+    max_streams_per_channel: int = Field(
+        0,
+        ge=0,
+        description=(
+            "Most streams kept on one channel after ordering; 0 = unlimited (#1170). "
+            "The live-pinned stream and keyword streams are outside the count."
+        ),
+    )
 
 
 class StreamOrderingSettingsUpdate(BaseModel):
@@ -488,6 +496,9 @@ class StreamOrderingSettingsUpdate(BaseModel):
     )
     pin_top_stream_while_live: bool | None = Field(
         None, description="Omit to leave the live-pin setting unchanged"
+    )
+    max_streams_per_channel: int | None = Field(
+        None, ge=0, le=500, description="Omit to leave the stream limit unchanged; 0 = unlimited"
     )
 
 

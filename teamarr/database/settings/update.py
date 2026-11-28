@@ -517,6 +517,15 @@ def update_stream_ordering_rules(
     return False
 
 
+def update_max_streams_per_channel(conn: Connection, max_streams: int) -> bool:
+    """Set the stream limit per channel; 0 = unlimited (#1170)."""
+    value = max(int(max_streams), 0)
+    if _apply(conn, "stream_ordering", {"max_streams_per_channel": value}):
+        logger.info("[STREAM_ORDER] max_streams_per_channel = %d", value)
+        return True
+    return False
+
+
 def update_stream_ordering_pin_top_while_live(conn: Connection, enabled: bool) -> bool:
     """Set whether a live channel's #1 stream is pinned against scheduled runs (#1187)."""
     if _apply(conn, "stream_ordering", {"pin_top_stream_while_live": bool(enabled)}):

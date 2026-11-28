@@ -25,6 +25,7 @@ from teamarr.database.channels.crud import mark_all_channels_deleted
 from teamarr.database.channels.streams import (
     fetch_stream_stats_by_ids,
     get_channel_streams,
+    get_ordered_stream_ids,
     get_stream_match_details,
     get_user_removed_streams,
     refresh_stream_stats,
@@ -32,6 +33,7 @@ from teamarr.database.channels.streams import (
 from teamarr.database.channels.types import ManagedChannelStream
 from teamarr.database.groups import get_group_names_by_ids
 from teamarr.database.managed_team_channel_streams import (
+    active_stream_ids,
     get_assigned_team_streams,
     get_user_removed_team_streams,
 )
@@ -228,6 +230,9 @@ class ChannelStreamEntry(BaseModel):
     # UI renders it as "—", never as the opposite side.
     feed_side: str | None = None
     exception_keyword: str | None = None
+    # Active, but held off the channel by the stream limit (#1170). It stays a
+    # candidate: a later run attaches it if it ranks inside the limit.
+    over_limit: bool = False
     priority: int = 0  # stored sort key from the last generation run
     expected_priority: int = 0  # recomputed under current rules (drives staleness flag)
     stream_stats: dict | None = None
@@ -504,6 +509,9 @@ def get_managed_channel_streams(channel_id: int):
                 )
             streams = get_assigned_team_streams(conn, team_id)
             removed = get_user_removed_team_streams(conn, team_id)
+            over_limit_ids = set(active_stream_ids(conn, team_id, max_streams=0)) - set(
+                active_stream_ids(conn, team_id)
+            )
             group_names = get_group_names_by_ids(
                 conn, [stream["source_group_id"] for stream in [*streams, *removed]]
             )
@@ -641,6 +649,7 @@ def get_managed_channel_streams(channel_id: int):
                     match_method=stream["match_method"],
                     match_type=stream["match_type"],
                     feed_side=stream["feed_side"],
+                    over_limit=stream["dispatcharr_stream_id"] in over_limit_ids,
                     priority=stream["priority"],
                     expected_priority=expected_by_stream.get(
                         stream["dispatcharr_stream_id"], int(stream["priority"])
@@ -709,6 +718,12 @@ def get_managed_channel_streams(channel_id: int):
 
         streams = get_channel_streams(conn, channel_id)
         removed = get_user_removed_streams(conn, channel_id)
+        # In its window but past the stream limit (#1170). The live-pinned
+        # stream is not known here, so it can read as over the limit while
+        # it is in fact held at #1 until the event ends.
+        over_limit_ids = set(get_ordered_stream_ids(conn, channel_id, max_streams=0)) - set(
+            get_ordered_stream_ids(conn, channel_id)
+        )
 
         # Resolve source group names in one query
         group_ids = [
@@ -802,6 +817,7 @@ def get_managed_channel_streams(channel_id: int):
                 match_type=s.match_type,
                 feed_side=s.feed_side,
                 exception_keyword=s.exception_keyword,
+                over_limit=s.dispatcharr_stream_id in over_limit_ids,
                 priority=s.priority,
                 expected_priority=expected_by_stream.get(s.dispatcharr_stream_id, s.priority),
                 stream_stats=s.stream_stats,

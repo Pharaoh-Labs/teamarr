@@ -287,8 +287,19 @@ def mark_team_stream_rows(conn: Connection, row_ids: list[int], *, removed: bool
         )
 
 
-def active_stream_ids(conn: Connection, team_id: int, now: datetime | None = None) -> list[int]:
-    """Return streams for one active event, preserving that event's priority order."""
+def active_stream_ids(
+    conn: Connection,
+    team_id: int,
+    now: datetime | None = None,
+    *,
+    max_streams: int | None = None,
+) -> list[int]:
+    """Return streams for one active event, preserving that event's priority order.
+
+    The stream limit (#1170) applies: the best N by priority. A team channel
+    has no live pin and no keyword streams, so nothing is outside the count.
+    ``max_streams`` None reads the setting; 0 returns the unlimited list.
+    """
     now = now or datetime.now(UTC)
     timestamp = now.strftime("%Y-%m-%d %H:%M:%S")
     rows = conn.execute(
@@ -306,4 +317,8 @@ def active_stream_ids(conn: Connection, team_id: int, now: datetime | None = Non
            ORDER BY priority, id""",
         (team_id, timestamp, timestamp),
     ).fetchall()
-    return list(dict.fromkeys(row["dispatcharr_stream_id"] for row in rows))
+    from teamarr.database.channels.streams import max_streams_per_channel
+
+    ordered = list(dict.fromkeys(row["dispatcharr_stream_id"] for row in rows))
+    limit = max_streams_per_channel(conn) if max_streams is None else max_streams
+    return ordered[:limit] if limit > 0 else ordered

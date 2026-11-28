@@ -93,6 +93,23 @@ def test_pin_setting_round_trips_through_the_api(isolated_db):
     assert resp.json()["pin_top_stream_while_live"] is False
 
 
+def test_stream_limit_round_trips_through_the_api(isolated_db):
+    """#1170: the stream limit rides the stream-ordering settings endpoint."""
+    url = "/api/v1/settings/stream-ordering"
+    assert client.get(url).json()["max_streams_per_channel"] == 0
+
+    resp = client.put(url, json={"rules": [], "max_streams_per_channel": 5})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["max_streams_per_channel"] == 5
+
+    # Omitting it leaves it alone (rules-only save).
+    assert client.put(url, json={"rules": []}).json()["max_streams_per_channel"] == 5
+    assert client.put(url, json={"rules": [], "max_streams_per_channel": -1}).status_code == 422
+    assert client.put(url, json={"rules": [], "max_streams_per_channel": 0}).json()[
+        "max_streams_per_channel"
+    ] == 0
+
+
 def test_scheduled_caller_keeps_the_live_pin(monkeypatch):
     seen = {}
     monkeypatch.setattr(

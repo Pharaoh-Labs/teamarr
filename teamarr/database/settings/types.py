@@ -317,6 +317,10 @@ class StreamOrderingSettings:
     # Dispatcharr's current #1 on a live channel; False = slot 1 is ordered by
     # the rules like every other slot for the whole live window.
     pin_top_stream_while_live: bool = True
+    # Stream limit per channel (#1170). After ordering, the best N streams stay
+    # attached; the live pin and keyword streams are outside the count. 0 = no
+    # limit.
+    max_streams_per_channel: int = 0
 
 
 @dataclass
