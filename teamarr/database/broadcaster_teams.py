@@ -147,8 +147,10 @@ def create_broadcaster_team(conn: Connection, match_text: str, team_keys: list[s
         (text, json.dumps(keys)),
     )
     logger.info("[FEED] Broadcaster team added: '%s' -> %d team(s)", text, len(keys))
-    created = get_broadcaster_team(conn, int(cursor.lastrowid))
-    assert created is not None
+    row_id = cursor.lastrowid
+    created = get_broadcaster_team(conn, row_id) if row_id is not None else None
+    if created is None:
+        raise InvalidBroadcasterTeam("The row could not be saved")
     return created
 
 
