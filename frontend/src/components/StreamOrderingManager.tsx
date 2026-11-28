@@ -799,12 +799,29 @@ const METRIC_LABELS: Record<string, string> = {
 const OP_SYMBOLS: Record<string, string> = {
   ">=": "≥", "<=": "≤", ">": ">", "<": "<", "=": "=", is_unknown: "?",
 }
+// #1171: a stat key typed by hand (one a stream checker writes) may not
+// contain the separators the rule value is built from.
+const cleanStatKey = (key: string) => key.replace(/[|;]/g, "").trim()
+// #1171: a scaled condition's threshold is "step:baseline:max".
+const parseScale = (threshold: string) => {
+  const [unit = "", baseline = "", cap = ""] = threshold.split(":")
+  return { unit, baseline, cap }
+}
+const scaleSummary = (label: string, threshold: string) => {
+  const { unit, baseline, cap } = parseScale(threshold)
+  const from = baseline && Number(baseline) !== 0 ? ` above ${baseline}` : ""
+  const limit = cap && Number(cap) !== 0 ? `, max ${cap} pts` : ""
+  return `${label}: pts per ${unit || "…"}${from}${limit}`
+}
 
 function StatsMetricBuilder({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const [isOpen, setIsOpen] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
 
   type Cond = { metric: string; operator: string; threshold: string }
+  // Rows switched to "Custom key…" whose key is still empty: the value string
+  // cannot hold that choice, so it lives here until a key is typed (#1171).
+  const [customRows, setCustomRows] = useState<Set<number>>(new Set())
   const conditions: Cond[] = (() => {
     const parsed = value.split(";").filter(Boolean).map(cond => {
       const parts = cond.split("|", 3)
@@ -812,11 +829,18 @@ function StatsMetricBuilder({ value, onChange }: { value: string; onChange: (v: 
     })
     return parsed.length > 0 ? parsed : [{ metric: "", operator: ">=", threshold: "" }]
   })()
+  const isCustom = (cond: Cond, ci: number) =>
+    customRows.has(ci) || (cond.metric !== "" && !(cond.metric in METRIC_LABELS))
+  const hasScaled = conditions.some(c => c.operator === "per")
 
   const serialize = (conds: Cond[]) => conds.map(c => `${c.metric}|${c.operator}|${c.threshold}`).join(";")
   const updateCond = (ci: number, patch: Partial<Cond>) =>
     onChange(serialize(conditions.map((c, i) => i === ci ? { ...c, ...patch } : c)))
-  const removeCond = (ci: number) => onChange(serialize(conditions.filter((_, i) => i !== ci)))
+  const removeCond = (ci: number) => {
+    // Row numbers shift; a row with a typed key is still recognised as custom.
+    setCustomRows(new Set())
+    onChange(serialize(conditions.filter((_, i) => i !== ci)))
+  }
   const addCond = () => onChange(serialize([...conditions, { metric: "", operator: ">=", threshold: "" }]))
 
   useEffect(() => {
@@ -836,7 +860,9 @@ function StatsMetricBuilder({ value, onChange }: { value: string; onChange: (v: 
     .filter(c => c.metric)
     .map(c => c.operator === "is_unknown"
       ? `${METRIC_LABELS[c.metric] ?? c.metric} unknown`
-      : `${METRIC_LABELS[c.metric] ?? c.metric} ${OP_SYMBOLS[c.operator] ?? c.operator} ${c.threshold || "…"}`)
+      : c.operator === "per"
+        ? scaleSummary(METRIC_LABELS[c.metric] ?? c.metric, c.threshold)
+        : `${METRIC_LABELS[c.metric] ?? c.metric} ${OP_SYMBOLS[c.operator] ?? c.operator} ${c.threshold || "…"}`)
     .join(" AND ")
 
   const isMulti = conditions.length > 1
@@ -868,8 +894,21 @@ function StatsMetricBuilder({ value, onChange }: { value: string; onChange: (v: 
                   {ci === 0 ? "" : "AND"}
                 </span>
               )}
-              <div className="grid gap-1.5 grid-cols-[1fr_68px_84px] flex-1 min-w-0 items-center">
-                <Select value={cond.metric} onChange={(e) => updateCond(ci, { metric: e.target.value })}>
+              <div className="flex flex-col gap-1.5 flex-1 min-w-0">
+              <div className="grid gap-1.5 grid-cols-[1fr_84px_84px] min-w-0 items-center">
+                <Select
+                  value={isCustom(cond, ci) ? "__custom__" : cond.metric}
+                  onChange={(e) => {
+                    const custom = e.target.value === "__custom__"
+                    setCustomRows(rows => {
+                      const next = new Set(rows)
+                      if (custom) next.add(ci)
+                      else next.delete(ci)
+                      return next
+                    })
+                    updateCond(ci, { metric: custom ? "" : e.target.value })
+                  }}
+                >
                   <option value="">Metric…</option>
                   <option value="resolution_width">Resolution Width (px)</option>
                   <option value="resolution_height">Resolution Height (px)</option>
@@ -878,22 +917,65 @@ function StatsMetricBuilder({ value, onChange }: { value: string; onChange: (v: 
                   <option value="audio_bitrate">Audio Bitrate (kbps)</option>
                   <option value="sample_rate">Sample Rate (Hz)</option>
                   <option value="audio_channels">Audio Channels (2 = stereo, 6 = 5.1)</option>
+                  <option value="__custom__">Custom key…</option>
                 </Select>
-                <Select value={cond.operator} onChange={(e) => updateCond(ci, { operator: e.target.value })}>
+                <Select
+                  value={cond.operator}
+                  onChange={(e) => {
+                    const operator = e.target.value
+                    // A threshold and a scale are different shapes: start clean.
+                    const wasScaled = cond.operator === "per"
+                    const threshold = (operator === "per") !== wasScaled ? "" : cond.threshold
+                    updateCond(ci, { operator, threshold })
+                  }}
+                >
                   <option value=">=">≥</option>
                   <option value="<=">≤</option>
                   <option value=">">{">"}</option>
                   <option value="<">{"<"}</option>
                   <option value="=">=</option>
                   <option value="is_unknown">Unknown</option>
+                  <option value="per" disabled={hasScaled && cond.operator !== "per"}>Scaled</option>
                 </Select>
+                {cond.operator === "per" ? (
+                  <span className="text-xs text-muted-foreground">see below</span>
+                ) : (
+                  <Input
+                    type="number"
+                    value={cond.threshold}
+                    onChange={(e) => updateCond(ci, { threshold: e.target.value })}
+                    placeholder="Value"
+                    disabled={cond.operator === "is_unknown"}
+                  />
+                )}
+              </div>
+              {isCustom(cond, ci) && (
                 <Input
-                  type="number"
-                  value={cond.threshold}
-                  onChange={(e) => updateCond(ci, { threshold: e.target.value })}
-                  placeholder="Value"
-                  disabled={cond.operator === "is_unknown"}
+                  value={cond.metric}
+                  onChange={(e) => updateCond(ci, { metric: cleanStatKey(e.target.value) })}
+                  placeholder="Stat key exactly as it appears in the stream's stats, e.g. alive"
+                  aria-label="Custom stat key"
+                  className="h-8 text-xs font-mono"
                 />
+              )}
+              {cond.operator === "per" && (() => {
+                const scale = parseScale(cond.threshold)
+                const setScale = (patch: Partial<typeof scale>) => {
+                  const next = { ...scale, ...patch }
+                  updateCond(ci, { threshold: `${next.unit}:${next.baseline}:${next.cap}` })
+                }
+                return (
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                    <span>Points for every</span>
+                    <Input type="number" min={0} value={scale.unit} onChange={(e) => setScale({ unit: e.target.value })} placeholder="step" aria-label="Step" className="h-7 w-20" />
+                    <span>above</span>
+                    <Input type="number" value={scale.baseline} onChange={(e) => setScale({ baseline: e.target.value })} placeholder="0" aria-label="Baseline" className="h-7 w-20" />
+                    <span>up to</span>
+                    <Input type="number" min={0} value={scale.cap} onChange={(e) => setScale({ cap: e.target.value })} placeholder="no max" aria-label="Maximum points" className="h-7 w-20" />
+                    <span>pts</span>
+                  </div>
+                )
+              })()}
               </div>
               {isMulti && (
                 <button type="button" onClick={() => removeCond(ci)} className="shrink-0 text-muted-foreground hover:text-destructive">
@@ -910,6 +992,13 @@ function StatsMetricBuilder({ value, onChange }: { value: string; onChange: (v: 
             <Plus className="h-3 w-3" />
             AND condition
           </button>
+          {hasScaled && (
+            <p className="text-[11px] text-muted-foreground">
+              Scaled: the rule earns its Points once for every full step the stat is above the
+              baseline. Bitrate, every 200, up to 50, with 1 point scores a 6000 kbps stream 30.
+              It applies to Scoring rules; on a Priority rule it only decides the match.
+            </p>
+          )}
         </div>
       )}
     </div>

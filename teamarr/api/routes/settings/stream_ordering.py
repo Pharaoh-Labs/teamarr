@@ -65,6 +65,42 @@ def apply_stream_ordering():
     return ApplyStreamOrderingResponse(**{k: int(v) for k, v in result.items() if k in fields})
 
 
+def _validate_stats_conditions(value: str) -> None:
+    """Reject a Stream Stats rule the scorer could only ignore (#1171).
+
+    Only the parts added with scaled points and custom stat keys are checked:
+    a condition needs a stat name, and a scaled condition needs a positive
+    step. Other operators keep their lenient reading, so a rule saved before
+    this check still saves.
+    """
+    from teamarr.services.stream_ordering import StreamOrderingService
+
+    scaled = 0
+    for cond in value.split(";"):
+        parts = cond.split("|", 2)
+        if not parts[0].strip():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="A Stream Stats condition needs a stat name",
+            )
+        if len(parts) > 1 and parts[1] == StreamOrderingService.SCALED_OPERATOR:
+            scaled += 1
+            spec = parts[2] if len(parts) > 2 else ""
+            if StreamOrderingService.parse_scale(spec) is None:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=(
+                        "A scaled Stream Stats condition needs a step above 0, "
+                        "and a baseline and maximum that are numbers"
+                    ),
+                )
+    if scaled > 1:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A Stream Stats rule can have one scaled condition",
+        )
+
+
 def _validated_rules(rules, *, allow_channel_team: bool = False) -> list[dict]:
     """Validate and normalize rule payloads shared by global and scoped settings."""
     for rule in rules:
@@ -86,6 +122,8 @@ def _validated_rules(rules, *, allow_channel_team: bool = False) -> list[dict]:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Rule value cannot be empty",
             )
+        if rule.type == "stats_metric":
+            _validate_stats_conditions(rule.value)
         if rule.type == "stream_type":
             base = rule.value.split("|")[0].strip()
             if base not in {"event", "team"}:

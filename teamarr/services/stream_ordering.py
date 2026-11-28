@@ -15,6 +15,7 @@ pure-priority rulesets keep their legacy small values unchanged.
 """
 
 import logging
+import math
 import re
 from dataclasses import dataclass
 from sqlite3 import Connection
@@ -200,7 +201,7 @@ class StreamOrderingService:
             if not self._matches(stream, rule, source_group_name):
                 continue
             if rule.mode == "score":
-                total_score += rule.points
+                total_score += self._rule_points(stream, rule)
             elif band_rule is None:
                 # First matching priority-mode rule wins the band.
                 band = rule.priority
@@ -307,7 +308,7 @@ class StreamOrderingService:
                         rule.priority,
                         False,
                         mode="score",
-                        points=rule.points,
+                        points=self._rule_points(stream, rule),
                         condition=rule.condition,
                     )
                 )
@@ -621,6 +622,67 @@ class StreamOrderingService:
         "=": lambda a, b: a == b,
     }
 
+    # A scaled condition (#1171): "metric|per|unit:baseline:cap". It is met when
+    # the stat is at least one whole unit above the baseline, and a score rule
+    # carrying it earns its points once per whole unit, up to the cap.
+    SCALED_OPERATOR = "per"
+
+    @staticmethod
+    def parse_scale(spec: str) -> tuple[float, float, float] | None:
+        """Read "unit:baseline:cap" as (unit, baseline, cap), or None if malformed.
+
+        baseline and cap may be left empty (0). A cap of 0 means the rule's
+        total is bounded only by the overall score clamp. The unit must be
+        positive: it is the size of one step.
+        """
+        parts = (spec or "").split(":")
+        if len(parts) > 3:
+            return None
+        parts += [""] * (3 - len(parts))
+        try:
+            unit = float(parts[0])
+            baseline = float(parts[1]) if parts[1].strip() else 0.0
+            cap = float(parts[2]) if parts[2].strip() else 0.0
+        except ValueError:
+            return None
+        if not all(math.isfinite(v) for v in (unit, baseline, cap)):
+            return None
+        if unit <= 0 or cap < 0:
+            return None
+        return unit, baseline, cap
+
+    def _scale_steps(self, stream: ManagedChannelStream, metric: str, spec: str) -> int:
+        """Whole units a stream's stat sits above the baseline; 0 = not met."""
+        scale = self.parse_scale(spec)
+        if scale is None or not stream.stream_stats:
+            return 0
+        value = self._resolve_stat_value(stream.stream_stats, metric)
+        if value is None:
+            return 0
+        unit, baseline, _ = scale
+        return max(int((value - baseline) // unit), 0)
+
+    def _rule_points(self, stream: ManagedChannelStream, rule: StreamOrderingRule) -> int:
+        """The points a matched score rule contributes for this stream.
+
+        Fixed for every rule except a Stream Stats rule with a scaled
+        condition (#1171), which earns ``rule.points`` per whole unit above
+        its baseline, limited to the cap in either direction. The first
+        scaled condition sets the amount; any others only gate the match.
+        """
+        if rule.type != "stats_metric":
+            return rule.points
+        for cond in rule.value.split(";"):
+            parts = cond.split("|", 2)
+            if len(parts) == 3 and parts[1] == self.SCALED_OPERATOR:
+                scale = self.parse_scale(parts[2])
+                if scale is None:
+                    return 0
+                total = rule.points * self._scale_steps(stream, parts[0], parts[2])
+                cap = int(scale[2])
+                return max(-cap, min(cap, total)) if cap > 0 else total
+        return rule.points
+
     def _resolve_stat_value(self, stats: dict, metric: str) -> float | None:
         """Resolve a metric name to a float, including virtual derived fields.
 
@@ -707,7 +769,10 @@ class StreamOrderingService:
 
         Each condition is "metric|operator|threshold". Actual field names match
         Dispatcharr's stream_stats JSON: resolution, source_fps,
-        ffmpeg_output_bitrate, audio_bitrate, sample_rate, audio_channels.
+        ffmpeg_output_bitrate, audio_bitrate, sample_rate, audio_channels —
+        or any other key a stream checker writes there (#1171). The scaled
+        operator ("metric|per|unit:baseline:cap") is met from one whole unit
+        above the baseline; its points are worked out in ``_rule_points``.
         Virtual metrics resolution_width / resolution_height are derived from
         the resolution string; audio_channels reads a count or a layout word
         ("stereo", "5.1") as a channel count (#1150).
@@ -722,7 +787,10 @@ class StreamOrderingService:
                 metric, operator = parts[0], parts[1]
                 threshold_str = parts[2] if len(parts) > 2 else ""
 
-                if operator == "is_unknown":
+                if operator == self.SCALED_OPERATOR:
+                    if self._scale_steps(stream, metric, threshold_str) < 1:
+                        return False
+                elif operator == "is_unknown":
                     # Matches when stats are absent entirely OR this metric has no value
                     has_value = (
                         stream.stream_stats is not None

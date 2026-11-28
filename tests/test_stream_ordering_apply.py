@@ -110,6 +110,35 @@ def test_stream_limit_round_trips_through_the_api(isolated_db):
     ] == 0
 
 
+def _stats_rule(value):
+    return {"type": "stats_metric", "value": value, "priority": 50, "mode": "score", "points": 1}
+
+
+def test_scaled_and_custom_stats_rules_round_trip(isolated_db):
+    """#1171: a scaled condition and a checker's own key save and read back."""
+    url = "/api/v1/settings/stream-ordering"
+    values = ["ffmpeg_output_bitrate|per|200:0:50", "alive|=|0", "resolution_height|>=|720"]
+    resp = client.put(url, json={"rules": [_stats_rule(v) for v in values]})
+    assert resp.status_code == 200, resp.text
+    assert [rule["value"] for rule in client.get(url).json()["rules"]] == values
+    client.put(url, json={"rules": []})
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "ffmpeg_output_bitrate|per|0:0:50",  # no step
+        "ffmpeg_output_bitrate|per|",  # nothing given
+        "ffmpeg_output_bitrate|per|200:x:50",  # baseline is not a number
+        "ffmpeg_output_bitrate|per|200:0:50;source_fps|per|10:0:5",  # two scaled conditions
+        "|>=|5",  # no stat name
+    ],
+)
+def test_a_stats_rule_the_scorer_would_ignore_is_refused(isolated_db, value):
+    resp = client.put("/api/v1/settings/stream-ordering", json={"rules": [_stats_rule(value)]})
+    assert resp.status_code == 400, resp.text
+
+
 def test_scheduled_caller_keeps_the_live_pin(monkeypatch):
     seen = {}
     monkeypatch.setattr(
