@@ -163,10 +163,10 @@ The pin is a setting: **Keep the top stream fixed once the event starts**, at th
 
 With a limit of, say, 5, each channel keeps its five best streams by your rules and the rest are held back. Nothing is forgotten: every matched stream stays a candidate, and each run attaches whichever five rank best at that moment. A stream that climbs — a rule you changed, fresh [Stream Stats](#rule-types) from a checker — takes a place, and the one it passed is held back.
 
-Two kinds of stream are not counted and are never held back:
+Two kinds of stream are never held back:
 
-- **The stream kept at #1 during a live event** (see above). The limit never takes the stream somebody is watching off the channel; once the event ends it is ranked like any other.
-- **Streams matched by an exception keyword.** A keyword channel exists to carry exactly those streams.
+- **The stream kept at #1 during a live event** (see above). The limit never takes the stream somebody is watching off the channel. If it ranks inside the limit it simply uses one of the places; if it ranks below, the channel carries one extra stream until the event ends.
+- **Streams matched by an exception keyword.** They are not counted at all: a keyword channel exists to carry exactly those streams.
 
 A time-shared stream from EPG matching counts only while it is inside its attach window. The limit applies to event channels and team channels alike.
 

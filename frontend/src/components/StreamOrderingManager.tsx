@@ -1740,8 +1740,8 @@ export function StreamOrderingManager() {
             <p className="text-xs text-muted-foreground">
               0 = no limit. Otherwise each channel keeps its best streams by the rules above, up
               to this number, and the rest are held back until they rank higher. The stream
-              kept at #1 during a live event and streams matched by an exception keyword are
-              not counted. Applies to event and team channels.
+              kept at #1 during a live event is never held back, and streams matched by an
+              exception keyword are not counted. Applies to event and team channels.
             </p>
           </div>
         )}

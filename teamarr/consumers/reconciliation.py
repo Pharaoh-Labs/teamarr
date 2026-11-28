@@ -457,7 +457,7 @@ class ChannelReconciler:
         # (#1187); read once per pass.
         pin_enabled = live_pin_enabled(conn)
         # With a stream limit (#1170) the live-pinned stream is on the channel
-        # outside the count, so it must not read as drift.
+        # even when it ranks below the limit, so it must not read as drift.
         from teamarr.database.channels.streams import max_streams_per_channel, with_live_pin
 
         unlimited_streams = (

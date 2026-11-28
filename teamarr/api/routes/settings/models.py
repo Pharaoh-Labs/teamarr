@@ -483,7 +483,7 @@ class StreamOrderingSettingsModel(BaseModel):
         ge=0,
         description=(
             "Most streams kept on one channel after ordering; 0 = unlimited (#1170). "
-            "The live-pinned stream and keyword streams are outside the count."
+            "The live-pinned stream is never held back; keyword streams are not counted."
         ),
     )
 
