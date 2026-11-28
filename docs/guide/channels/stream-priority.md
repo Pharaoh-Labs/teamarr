@@ -78,11 +78,29 @@ Any rule type can be used as a Scoring rule or a Priority rule.
 | **Feed Side** | Match the **home** or **away** side's feed for whichever teams are playing — no team selection needed. Use it for a standing preference like "always give me the home broadcast." Streams whose side couldn't be determined match **neither** option; see the note below. | Home side's feed → +30 |
 | **Dispatcharr Group** | Match channel-source streams by their Dispatcharr channel group. The dropdown lists the groups you selected under [Dispatcharr as a Stream Source](../matching/program-matching#dispatcharr-channels-as-an-epg-source). Only channel-source streams carry a Dispatcharr group; regular matched streams are unaffected. | "US \| Sports" → +5 |
 | **Dispatcharr Channel** | Match channel-source streams read from one specific Dispatcharr channel. The dropdown lists the channels in the groups you selected under [Dispatcharr as a Stream Source](../matching/program-matching#dispatcharr-channels-as-an-epg-source). The rule follows the channel itself, so renaming it in Dispatcharr doesn't break it; a channel that has since left those groups stays selected and is marked *not in the current list*. Streams from M3U sources never match — use **Regex Pattern** for those. | "FanDuel Sports Wisconsin" → +50 |
-| **Stream Stats** | Match streams whose quality meets numeric thresholds — **resolution width/height**, **source FPS**, **output/audio bitrate**, **sample rate**, or **audio channels** (a count — 2 is stereo, 6 is 5.1; Dispatcharr stores either the number or the layout word and Teamarr reads both) — using `>`, `<`, `>=`, `<=`, `=`, or **Unknown** (matches streams with *no* value for the metric). Combine several conditions (all must pass). Use it to float HD / high-bitrate streams ahead of lower-quality ones — or use *Unknown* to demote unprobed streams. | `resolution_height >= 1080` and `source_fps >= 50` → +25 |
+| **Stream Stats** | Match streams whose quality meets numeric thresholds — **resolution width/height**, **source FPS**, **output/audio bitrate**, **sample rate**, or **audio channels** (a count — 2 is stereo, 6 is 5.1; Dispatcharr stores either the number or the layout word and Teamarr reads both) — or any other key a stream checker writes ([Custom key](#stats-written-by-a-stream-checker)) — using `>`, `<`, `>=`, `<=`, `=`, **Unknown** (matches streams with *no* value for the metric), or **Scaled** ([points per step](#scaled-points)). Combine several conditions (all must pass). Use it to float HD / high-bitrate streams ahead of lower-quality ones — or use *Unknown* to demote unprobed streams. | `resolution_height >= 1080` and `source_fps >= 50` → +25 |
 | **Everything Else** | Optional catch-all baseline for any stream not matched by a Priority rule. Only meaningful as a **Priority** rule — it sets the band unmatched streams land in. | Everything else → priority 99 |
 
 {: .note }
 **Stream Stats** values come from Dispatcharr's stream probe and are cached per stream. Teamarr refreshes that cache in two places: at the start of generation's ordering step, in one bulk pull covering every stream on a live channel, and when you *view a channel's streams* in the Dashboard (where it re-pulls if the stats are missing or older than an hour). The generation refresh runs only when your ruleset actually contains a Stream Stats rule, so rulesets built from M3U / Group / Regex pay nothing for it. Teamarr never probes streams itself — it reads whatever Dispatcharr last measured, so a stream Dispatcharr has not probed still has no values. For the comparison operators, a stream with no value is treated as not matching; the **Unknown** operator matches exactly those streams.
+
+#### Scaled points
+
+A ladder of Stream Stats rules — bitrate over 10000 is +50, over 8000 is +40, over 6000 is +30 — can be one rule. Choose **Scaled** as the operator and the rule earns its Points once for every full step the stat is above a baseline:
+
+| Field | Meaning |
+|-------|---------|
+| **Points for every** | The step. `200` means one award per 200 kbps. |
+| **above** | The baseline counting starts from. Empty is 0. |
+| **up to** | The most the rule can earn (or cost, with negative points). Empty is no maximum. |
+
+With Bitrate, every `200`, up to `50`, and **1** in the Points column, a 6000 kbps stream earns 30, a 10000 kbps stream earns 50, and so does a 20000 kbps one. A stream less than one full step above the baseline does not match the rule at all, and neither does one with no value for the stat. A rule can have one Scaled condition; any others in the same rule only decide whether it matches. Scaled applies to Scoring rules: on a Priority rule the condition only decides the match.
+
+The popover behind a stream's priority number in the Dashboard shows the points that stream actually earned from the rule.
+
+#### Stats written by a stream checker
+
+Tools such as Podium and StreamFlow write their own values into a stream's stats — `alive`, `blank_detected` and the like. Choose **Custom key…** in the metric list and type the key exactly as it appears in the stream's stats; it then works like any built-in metric, Scaled and **Unknown** included. A value has to be a number (or a number in text) to compare.
 
 ### Points
 
