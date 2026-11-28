@@ -592,6 +592,7 @@ class StreamMatching:
         separation_enabled: bool,
         separation_sports: list[str] | None = None,
         disabled_leagues: set[str] | None = None,
+        broadcaster_rules: list | None = None,
     ) -> list[dict]:
         """Resolve feed hints to actual teams (Phase 2 feed separation).
 
@@ -600,7 +601,12 @@ class StreamMatching:
         - matched_side + detect_team_names → that side's team. Set only by
           TEAM_ONLY matches (#489), where the stream name IS a team name —
           the match itself is the feed signal, no rescanning needed (#559).
-        - No hint → match the stream's identifiers against the event's
+        - No hint → the user's broadcaster teams (#1172): a channel text
+          mapped to a team that is one of this game's two sides. For a
+          network the provider's list leaves out and whose name carries no
+          team ('Space City Home Network' on a Rockets road game), and
+          ahead of that list because a row is the user's own statement
+        - Still nothing → match the stream's identifiers against the event's
           home/away-market broadcast names (ESPN broadcasts[].market:
           'Brewers.TV' → away, 'YES' → home) — catches team-branded and
           regional channels no term list or team name covers (#343)
@@ -629,6 +635,8 @@ class StreamMatching:
                 it can never turn separation on where the toggle is off.
             disabled_leagues: League codes whose per-league override disables
                 separation (#862).
+            broadcaster_rules: ``load_broadcaster_rules`` output (#1172); None
+                or empty skips that step.
         """
         for entry in matched_streams:
             event = entry.get("event")
@@ -654,11 +662,26 @@ class StreamMatching:
                     value = stream.get(key)
                     if value and value.lower() not in candidates:
                         candidates.append(value.lower())
-                for text in candidates:
-                    feed_team = self._detect_feed_from_broadcast_markets(text, event)
+                # The user's own statement is asked before the provider's
+                # listing (#1172). The listing is matched loosely by name and
+                # can point the wrong way: "Sportsnet", Toronto's home
+                # broadcaster, is found inside "Detroit SportsNet", which
+                # marked the Tigers' network as the Blue Jays' home feed on
+                # every Tigers visit. A row binds only when its team is a
+                # side of this event, so it cannot outvote the listing in a
+                # game it knows nothing about.
+                if broadcaster_rules:
+                    feed_team = self._detect_feed_from_broadcaster_teams(
+                        candidates, event, broadcaster_rules
+                    )
                     if feed_team:
-                        source = "broadcast_market"
-                        break
+                        source = "broadcaster_team"
+                if feed_team is None:
+                    for text in candidates:
+                        feed_team = self._detect_feed_from_broadcast_markets(text, event)
+                        if feed_team:
+                            source = "broadcast_market"
+                            break
                 if feed_team is None and detect_team_names:
                     for text in candidates:
                         feed_team = self._detect_team_in_stream_name(
@@ -957,6 +980,44 @@ class StreamMatching:
             return event.home_team
         if matched_sides == {"away"}:
             return event.away_team
+        return None
+
+    @staticmethod
+    def _detect_feed_from_broadcaster_teams(candidates: list[str], event, rules: list):
+        """Name the feed from the user's broadcaster teams (#1172).
+
+        A rule speaks when its text is found in one of the stream's
+        identifiers (name, tvg-id, tvg-name; the same tolerant comparison
+        the provider's broadcaster names get) AND one of its teams is a
+        side of this event. The second half is what keeps the table from
+        deciding anything about which game a stream carries: a Rockets
+        channel on a game the Rockets are not in says nothing.
+
+        Both sides named — one network mapped to both teams, or two rules
+        pointing opposite ways — is ambiguous and stays a normal stream,
+        as with the provider's list.
+        """
+        from teamarr.utilities.fuzzy_match import normalize_text
+
+        home, away = getattr(event, "home_team", None), getattr(event, "away_team", None)
+        sport = getattr(event, "sport", None)
+        provider = getattr(event, "provider", None)
+        normalized = [normalize_text(text) for text in candidates]
+        sides: set[str] = set()
+        for rule in rules:
+            if not any(
+                StreamMatching._broadcast_name_in_stream(rule.text_norm, text)
+                for text in normalized
+            ):
+                continue
+            if home is not None and rule.selects(provider, sport, getattr(home, "id", None)):
+                sides.add("home")
+            if away is not None and rule.selects(provider, sport, getattr(away, "id", None)):
+                sides.add("away")
+        if sides == {"home"}:
+            return home
+        if sides == {"away"}:
+            return away
         return None
 
     @staticmethod

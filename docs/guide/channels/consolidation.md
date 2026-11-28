@@ -114,11 +114,33 @@ When multiple IPTV providers carry separate home and away broadcast feeds for th
 
 1. **Literal token detection** — streams containing terms like "HOME" or "AWAY" are detected before team matching. The token is stripped so it doesn't interfere with team-name parsing.
 2. **Team streams** — a stream matched as a team's own channel (the whole stream name is one team, e.g. `MLB | Miami Marlins`) *is* that team's feed: with **Detect Team Names** on, it goes to that team's feed channel instead of the shared one.
-3. **Broadcast-market detection** — the stream is matched against the event's actual broadcast listings from the provider (ESPN reports each network's market: national, home, or away). This is how team-branded channels ("Brewers.TV") and regional networks that don't carry the team's name at all ("YES", "Marquee Sports Network") resolve to the right feed. Matching tolerates the usual drift — punctuation, casing, run-together and abbreviated forms. National networks never count as a team feed, a stream matching *both* sides stays a normal channel, and very short names are skipped.
-4. **Team-name detection** — if enabled, streams are scanned for team names in a feed context (e.g., "Orioles Feed", "(Orioles In-Arena)", "Orioles.TV", "Orioles.US") and matched against the event's home and away teams. A matchup title alone ("Pirates vs Marlins") is a shared feed and never splits, and a marker that names no team ("(ESPN In-Arena)") stays shared too.
-5. **Channel discrimination** — streams resolved to different teams get separate channels, even for the same event. Unlabeled streams go to their own channel as usual. Each feed channel gets its own tvg-id (`…-feed-<team>`), which is why each carries distinct EPG.
+3. **Broadcaster teams** — your own list of which team a channel belongs to (see [Broadcaster Teams](#broadcaster-teams) below). A row applies only when its team is playing in the game the stream was matched to. It is asked before the provider's listings because it is your statement, and the listings are matched loosely by name.
+4. **Broadcast-market detection** — the stream is matched against the event's actual broadcast listings from the provider (ESPN reports each network's market: national, home, or away). This is how team-branded channels ("Brewers.TV") and regional networks that don't carry the team's name at all ("YES", "Marquee Sports Network") resolve to the right feed. Matching tolerates the usual drift — punctuation, casing, run-together and abbreviated forms. National networks never count as a team feed, a stream matching *both* sides stays a normal channel, and very short names are skipped.
+5. **Team-name detection** — if enabled, streams are scanned for team names in a feed context (e.g., "Orioles Feed", "(Orioles In-Arena)", "Orioles.TV", "Orioles.US") and matched against the event's home and away teams. A matchup title alone ("Pirates vs Marlins") is a shared feed and never splits, and a marker that names no team ("(ESPN In-Arena)") stays shared too.
+6. **Channel discrimination** — streams resolved to different teams get separate channels, even for the same event. Unlabeled streams go to their own channel as usual. Each feed channel gets its own tvg-id (`…-feed-<team>`), which is why each carries distinct EPG.
 
 Detection checks the stream **name, tvg-id, and tvg-name** — a stream whose tvg-id is `Brewers.TV` resolves even when its display name says nothing.
+
+### Broadcaster Teams
+
+Some channels belong to one team and say so nowhere. A regional sports network matched through the guide is the usual case: the stream is named after the channel (`SPACE CITY HOME NETWORK`), and the provider's broadcast list often leaves the visiting team's side empty. Teamarr then matches the stream to the right game but cannot tell whose broadcast it is.
+
+The **Broadcaster Teams** card, under Feed Separation on **Channels → Consolidation**, settles it once. Each row is a channel text and the team or teams whose channel it is:
+
+| Channel text | Teams |
+|--------------|-------|
+| `Space City Home Network` | Houston Rockets |
+| `Detroit SportsNet` | Detroit Pistons, Detroit Red Wings, Detroit Tigers |
+
+- The text is looked for in the stream's **name, tvg-id and tvg-name**, ignoring case, punctuation and quality tags, so one row covers `US Detroit Sportsnet`, `USA: DETROIT SPORTSNET [1080p]` and the rest. It needs at least three letters or digits. Keep it specific — `Sports` would match many channels.
+- A row applies **only when one of its teams is playing** in the game the stream was matched to. It never decides which game a stream goes on, and in any other game it says nothing.
+- The side follows the game: the Rockets' channel is their away feed in Milwaukee and their home feed in Houston.
+- A network that carries several teams takes several teams in one row; the one that is playing is used. If both teams in a game are mapped to the same channel, the stream is left unmarked.
+- A row is asked **before** the provider's own listings. Those are matched loosely by name and can point the wrong way: `Sportsnet`, Toronto's broadcaster, is found inside `Detroit SportsNet`. A home/away word in the stream name and a team-only match still come first.
+
+With Feed Separation off, a row still matters: the stream's team and side are recorded, so [Team Feed, Home Feed and Away Feed stream-priority rules](stream-priority#rule-types) apply to it and the Dashboard's Feed column shows it. With Feed Separation on, the stream also moves to that team's feed channel.
+
+Changes apply on the next EPG generation. Removing a row does not clear a team already recorded on an attached stream; that stream keeps it until its channel retires.
 
 ### Settings
 

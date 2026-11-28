@@ -15,6 +15,7 @@ from teamarr.api.cache_refresh import start_cache_refresh
 from teamarr.api.routes import (
     aliases,
     backup,
+    broadcaster_teams,
     cache,
     channels,
     detection_keywords,
@@ -423,6 +424,7 @@ def create_app() -> FastAPI:
     app.include_router(settings.router, prefix="/api/v1", tags=["Settings"])
     app.include_router(sort_priorities.router, prefix="/api/v1", tags=["Sort Priorities"])
     app.include_router(numbering_exceptions.router, prefix="/api/v1", tags=["Numbering Exceptions"])
+    app.include_router(broadcaster_teams.router, prefix="/api/v1", tags=["Broadcaster Teams"])
     app.include_router(stats.router, prefix="/api/v1/stats", tags=["Stats"])
     app.include_router(variables.router, prefix="/api/v1", tags=["Variables"])
     app.include_router(dispatcharr.router, prefix="/api/v1", tags=["Dispatcharr"])

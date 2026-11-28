@@ -7,6 +7,7 @@ import { RadioCards } from "@/components/ui/radio-cards"
 import { ExceptionKeywordsCard } from "@/components/ExceptionKeywordsCard"
 import { RaceFeedsCard } from "@/components/RaceFeedsCard"
 import { FeedSeparationCard } from "@/components/FeedSeparationCard"
+import { BroadcasterTeamsCard } from "@/components/BroadcasterTeamsCard"
 import {
   useChannelNumberingSettings,
   useUpdateChannelNumberingSettings,
@@ -101,6 +102,7 @@ export function ChannelConsolidation() {
       <ExceptionKeywordsCard />
       <RaceFeedsCard />
       <FeedSeparationCard />
+      <BroadcasterTeamsCard />
     </div>
   )
 }
