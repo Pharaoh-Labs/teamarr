@@ -681,6 +681,19 @@ CREATE TABLE IF NOT EXISTS managed_team_stream_ordering_scope (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Broadcaster teams (#1172): which team(s) a channel belongs to, for feed
+-- identification. match_text is compared with a matched stream's name, tvg-id
+-- and tvg-name; team_keys is a JSON list of "provider:league:provider_team_id".
+-- A row only ever says whose feed a stream is, in a game the stream was already
+-- matched to: it never decides which game.
+CREATE TABLE IF NOT EXISTS broadcaster_teams (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    match_text TEXT NOT NULL,
+    team_keys JSON NOT NULL DEFAULT '[]',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
 -- The singleton row; the reader never writes (#1196).
 INSERT OR IGNORE INTO managed_team_stream_ordering_scope (id) VALUES (1);
 

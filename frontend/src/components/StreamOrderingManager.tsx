@@ -59,7 +59,7 @@ import type { StreamOrderingRule, StreamOrderingScope, StreamOrderingScopeUpdate
 import { useSports } from "@/hooks/useSports"
 import { getSportDisplayName } from "@/lib/utils"
 
-function TeamMultiSelect({
+export function TeamMultiSelect({
   selected,
   onChange,
   noSelectionLabel = "No teams selected (inactive)",

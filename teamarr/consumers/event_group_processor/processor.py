@@ -786,6 +786,7 @@ class EventGroupProcessor(
             # identification persists per-stream for team_feed ordering rules;
             # feed_separation.enabled gates only channel splitting.
             feed_settings = get_feed_separation_settings(conn)
+            from teamarr.database.broadcaster_teams import load_broadcaster_rules
             from teamarr.database.subscription import get_league_configs
 
             feed_separation_disabled_leagues = {
@@ -799,6 +800,7 @@ class EventGroupProcessor(
                 feed_settings.enabled,
                 feed_settings.sports,
                 feed_separation_disabled_leagues,
+                broadcaster_rules=load_broadcaster_rules(conn),
             )
 
             # Step 4b: streams of unknown side on a game that has separated
