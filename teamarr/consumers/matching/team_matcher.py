@@ -495,6 +495,39 @@ STATED_TIME_GATE_HOURS = 14
 DATELESS_TIME_TOLERANCE_SECONDS = 30 * 60
 
 
+# An age group written on a team: "U19", "U-21", "Under 17" (#1313). Ages 6-23
+# only, so "U2" and a stray "U30" are not read as one.
+_AGE_GROUP_RE = re.compile(r"\b(?:U-?|under[- ]?)(\d{1,2})\b", re.IGNORECASE)
+
+
+def _age_groups(*texts: str | None) -> frozenset[int]:
+    """The age groups named in the texts, as numbers."""
+    found: set[int] = set()
+    for text in texts:
+        for value in _AGE_GROUP_RE.findall(text or ""):
+            if 6 <= int(value) <= 23:
+                found.add(int(value))
+    return frozenset(found)
+
+
+def _event_age_groups(league: str | None, event) -> frozenset[int]:
+    """The age groups an event carries: in its teams' names, its own name, or its league code.
+
+    ESPN writes youth sides with the marker ("England U21", "Arsenal U21") and
+    names youth competitions with it (``fifa.world.u20``, ``uefa.euro_u21``).
+    """
+    home, away = getattr(event, "home_team", None), getattr(event, "away_team", None)
+    return _age_groups(
+        getattr(event, "name", None),
+        getattr(home, "name", None),
+        getattr(home, "short_name", None),
+        getattr(away, "name", None),
+        getattr(away, "short_name", None),
+        re.sub(r"[._]", " ", league or ""),
+        re.sub(r"[._]", " ", getattr(event, "league", None) or ""),
+    )
+
+
 def _stated_start_gap_hours(ctx: "MatchContext", event) -> float:
     """Hours between the start a stream states and the event's start.
 
@@ -1464,6 +1497,18 @@ class TeamMatcher:
                 parsed_team2=ctx.team2,
             )
 
+        # A match cached before the age-group gate existed (#1313) does not
+        # replay: a youth stream on a senior event is matched again, and the
+        # gate in the candidate loop refuses it. A user's pick, above, stands.
+        stream_age_groups = _age_groups(ctx.stream_name)
+        if stream_age_groups and not (stream_age_groups & _event_age_groups(entry.league, event)):
+            logger.debug(
+                "[MATCH_CACHE] Stream names age group %s, cached event %s does not",
+                sorted(stream_age_groups),
+                event.id,
+            )
+            return None
+
         # V1 Parity: Cached events from yesterday should be re-matched to get fresh status.
         # The cached event has OLD status from when it was cached, which may have
         # changed to "final". Re-matching ensures we get current status from ESPN.
@@ -1831,6 +1876,10 @@ class TeamMatcher:
         # never scored sent triage after the fixture gate for a window miss.
         gated_rejected = 0
         scored: list[Event] = []
+        # The age groups the stream names (#1313), read from the whole name:
+        # refinement has already stripped "U19" from the sides as a digit
+        # token, which is how a youth side came to score as the senior club.
+        stream_age_groups = _age_groups(ctx.stream_name)
 
         # Which leagues could these two sides actually play each other in (epic
         # goax)? Resolved once per stream, not per candidate — it depends only on
@@ -1920,6 +1969,17 @@ class TeamMatcher:
                 if not _sport_hint_matches(ctx.classified.sport_hint, event.sport):
                     gated_rejected += 1
                     continue
+
+            # Age-group gate (#1313). A stream that names an age group is a
+            # youth game; an event that names none is the senior side of the
+            # same club or nickname. "Canadiens U10 vs Knights U10" is not
+            # Canadiens at Golden Knights, and "Arsenal U19 vs Dortmund U19"
+            # (UEFA Youth League, played the same day) is not the Champions
+            # League tie. Veto-only: a stream naming no age group is never
+            # gated, so a feed that drops the marker still reaches its game.
+            if stream_age_groups and not (stream_age_groups & _event_age_groups(league, event)):
+                gated_rejected += 1
+                continue
 
             # Fixture gate (epic goax). Both stream sides name real teams, and
             # this event's league is not one where they could meet — so no score
