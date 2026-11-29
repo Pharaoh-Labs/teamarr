@@ -312,6 +312,22 @@ DATE_PATTERNS = [
         rf"(?!\s+\d{{1,2}}(?:st|nd|rd|th)?\b(?!:|\s*[AaPp][Mm]\b))",
         "DATE_MASK",
     ),
+    # 11.28 10:30 AM, 11.28 12:00PM, 03.10 /4PM (MM.DD written with a dot, #1313).
+    # A dotted pair is a date only when a time follows it: on its own "5.1" is
+    # an audio layout and "2.1" an over-the-air channel. Measured on a week of
+    # one install's matches: 763 stream/event pairs carried this shape, 741 on
+    # the stated day and 20 two or more days off, all 20 wrong games (a youth
+    # game on an NHL fixture eleven days earlier, the same schools a month
+    # away) that the date gate could not refuse because no date was read.
+    # One digit either side ("5.1 8:00 PM") is left alone even with a time
+    # after it: every audio layout and channel number has that form, and no
+    # stream was seen writing a date that way (1,534 names, all two-digit).
+    # Before the slash form below, which would take a stray "1/2" first.
+    (
+        r"\b(?!\d\.\d(?!\d))(0?[1-9]|1[0-2])\.(0?[1-9]|[12]\d|3[01])"
+        r"(?=\s*/?\s*\d{1,2}(?::\d{2})?\s*[AaPp][Mm]\b|\s+\d{1,2}:\d{2}\b)",
+        "DATE_MASK_NO_YEAR",
+    ),
     # 1/17, 12/31 (MM/DD without year) - infer year based on proximity to today
     # Must come after MM/DD/YYYY to avoid partial matches
     (r"\b(\d{1,2})[/\-](\d{1,2})\b", "DATE_MASK_NO_YEAR"),

@@ -143,11 +143,21 @@ STALE_STREAMS = [
 ]
 
 
+# Four of the cases above write their day as "(11.15 6:00 PM ET)". When this
+# file was written that form was not read as a date, so they were dateless to
+# the matcher; it is read now (#1313), and they must land on the same game for
+# the plainer reason that it is the one on their date.
+_DOTTED_DATE = "(11."
+
+
 def _match(stream_name: str, target: date, candidates: list[Event]):
     classified = classify_stream(stream_name)
-    # The premise of every case here: a time, and no date the parser read.
+    # The premise of every other case here: a time, and no date the parser read.
     assert classified.normalized.extracted_time is not None
-    assert classified.normalized.extracted_date is None
+    if _DOTTED_DATE in stream_name:
+        assert classified.normalized.extracted_date is not None
+    else:
+        assert classified.normalized.extracted_date is None
     ctx = MatchContext(
         stream_name=stream_name,
         stream_id=1,
