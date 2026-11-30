@@ -300,7 +300,7 @@ export function EventGroupImport() {
           </div>
         ) : (
           <div className="py-1">
-            {[...accountsQuery.data].sort((a, b) => a.name.localeCompare(b.name)).map((account) => {
+            {[...accountsQuery.data].sort((a, b) => (a.name ?? "").localeCompare(b.name ?? "")).map((account) => {
               const accountSelectionCount = Array.from(selectedGroups.values())
                 .filter((g) => g.m3u_account_id === account.id).length
               return (

@@ -26,6 +26,34 @@ from .queries import TeamLeagueCache
 logger = logging.getLogger(__name__)
 
 
+def _carry_over_league_labels(cursor, leagues: list[dict]) -> tuple[int, int]:
+    """Fill a league's missing name or logo from the row being replaced (#1316).
+
+    Mutates ``leagues`` in place. Returns how many names and logos were kept.
+    A league the table did not know keeps its empty name; the API shows it by
+    its code. An unreadable table carries nothing over.
+    """
+    try:
+        previous = {
+            (row[0], row[1]): (row[2], row[3])
+            for row in cursor.execute(
+                "SELECT league_slug, provider, league_name, logo_url FROM league_cache"
+            ).fetchall()
+        }
+    except Exception:  # noqa: BLE001 - nothing to carry over
+        return 0, 0
+    names = logos = 0
+    for league in leagues:
+        old_name, old_logo = previous.get((league["league_slug"], league["provider"]), (None, None))
+        if not league.get("league_name") and old_name:
+            league["league_name"] = old_name
+            names += 1
+        if not league.get("logo_url") and old_logo:
+            league["logo_url"] = old_logo
+            logos += 1
+    return names, logos
+
+
 class CacheRefresher:
     """Refreshes team and league cache from providers."""
 
@@ -542,6 +570,15 @@ class CacheRefresher:
                 rows,
             )
             added = read_team_identity_rows(conn, provider_name, league_code) - before
+            # Same rule as the full refresh (#1316): a name or logo this
+            # refresh did not get is the one the row already had.
+            label = {
+                "league_slug": league_code,
+                "provider": provider_name,
+                "league_name": display_name,
+                "logo_url": logo_url,
+            }
+            _carry_over_league_labels(cursor, [label])
             cursor.execute(
                 """
                 INSERT OR REPLACE INTO league_cache
@@ -549,7 +586,15 @@ class CacheRefresher:
                  team_count, last_refreshed)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                (league_code, provider_name, display_name, sport, logo_url, len(rows), now),
+                (
+                    league_code,
+                    provider_name,
+                    label["league_name"],
+                    sport,
+                    label["logo_url"],
+                    len(rows),
+                    now,
+                ),
             )
             cursor.execute(
                 """
@@ -853,6 +898,23 @@ class CacheRefresher:
             cursor = conn.cursor()
 
             before = read_team_identity_rows(conn)
+
+            # A discovered league's name and logo come from one request per
+            # league, and this table is rewritten whole: a refresh in which
+            # that request failed used to store an empty name over a good one
+            # (#1316, 68 of 351 leagues nameless on one install). What the
+            # table already knew is kept for anything this refresh could not
+            # fetch.
+            kept_names, kept_logos = _carry_over_league_labels(cursor, leagues)
+            nameless = sum(1 for league in leagues if not league.get("league_name"))
+            if kept_names or kept_logos or nameless:
+                logger.warning(
+                    "[CACHE_REFRESH] League labels not fetched this refresh: kept %d name(s) "
+                    "and %d logo(s) from the previous directory; %d league(s) have no name",
+                    kept_names,
+                    kept_logos,
+                    nameless,
+                )
 
             # Clear old data
             cursor.execute("DELETE FROM team_cache")

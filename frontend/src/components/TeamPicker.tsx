@@ -237,7 +237,7 @@ export function TeamPicker({
           return a[1].is_configured ? -1 : 1
         }
         // Then alphabetically by name
-        return a[1].name.localeCompare(b[1].name)
+        return (a[1].name ?? "").localeCompare(b[1].name ?? "")
       })
 
       for (const [league, data] of sortedLeagues) {
