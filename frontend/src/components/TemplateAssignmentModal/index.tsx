@@ -124,7 +124,7 @@ export function TemplateAssignmentManager({
         key: sport,
         label: getSportDisplayName(sport, sportsMap),
         items: grouped[sport]
-          .sort((a, b) => a.name.localeCompare(b.name))
+          .sort((a, b) => (a.name ?? "").localeCompare(b.name ?? ""))
           .map((l) => ({ value: l.slug, label: l.name })),
       }))
   }, [subscribedLeagues, allLeagues, sportsMap])

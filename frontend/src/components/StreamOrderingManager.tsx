@@ -1128,8 +1128,10 @@ export function StreamOrderingManager() {
         key: sport,
         label: getSportDisplayName(sport, sportsMap),
         items: leagues
-          .sort((a, b) => a.name.localeCompare(b.name))
-          .map((league) => ({ value: league.slug, label: league.name })),
+          // A league can reach here without a display name (#1316): one
+          // unguarded compare threw during render and blanked the page.
+          .sort((a, b) => (a.name ?? a.slug).localeCompare(b.name ?? b.slug))
+          .map((league) => ({ value: league.slug, label: league.name ?? league.slug })),
       }))
   }, [leaguesData, sportsMap, subscribedLeagues])
   const unavailableScopes = useMemo(() => {

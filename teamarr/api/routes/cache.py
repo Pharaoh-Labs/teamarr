@@ -117,7 +117,9 @@ def list_leagues(
             {
                 "slug": league.slug,
                 "provider": league.provider,
-                "name": league.name,
+                # Never empty (#1316): a discovered league whose name could
+                # not be fetched is shown by its code, not as a blank entry.
+                "name": league.name or league.slug,
                 "sport": league.sport,
                 "team_count": league.team_count,
                 "logo_url": league.logo_url,

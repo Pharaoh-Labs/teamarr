@@ -64,7 +64,7 @@ export function PreviewControls({
       ;(groups[sport] ||= []).push(lg)
     }
     return Object.entries(groups)
-      .map(([sport, items]) => [sport, items.sort((a, b) => a.name.localeCompare(b.name))] as const)
+      .map(([sport, items]) => [sport, items.sort((a, b) => (a.name ?? "").localeCompare(b.name ?? ""))] as const)
       .sort((a, b) => a[0].localeCompare(b[0]))
   }, [leagues, subscribedSet, leagueSearch])
 
