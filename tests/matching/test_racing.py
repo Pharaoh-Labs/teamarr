@@ -353,7 +353,7 @@ def _failed_route(monkeypatch, m):
     monkeypatch.setattr(
         m,
         "_route_to_outcomes",
-        lambda c, sid, td, **kw: [MatchOutcome.failed(None)],
+        lambda c, sid, td, anchor_dt=None: [MatchOutcome.failed(None)],
     )
 
 

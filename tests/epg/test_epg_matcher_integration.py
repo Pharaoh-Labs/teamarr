@@ -6,6 +6,7 @@ routing. This isolates the EPG logic: category gating, EPG/window tagging,
 fan-out, and reconciliation.
 """
 
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -56,7 +57,7 @@ def _matched_outcome(event_id="e1", start=None):
     return MatchOutcome.matched(MatchMethod.FUZZY, event=event, confidence=0.9)
 
 
-def _route_one(classified, sid, td, **_timing):
+def _route_one(classified, sid, td, anchor_dt=None):
     """Fake _route_to_outcomes: one matched event, id keyed to the program title
     so distinct programs (distinct matchups) produce distinct events (no dedup)."""
     return [_matched_outcome(event_id=classified.normalized.original)]
@@ -81,7 +82,10 @@ def test_match_via_epg_tags_method_and_window(monkeypatch):
     assert out[0].epg_program_title == "MLB Baseball | Chicago Cubs at St. Louis Cardinals"
 
 
-def test_match_via_epg_passes_each_program_window(monkeypatch):
+def test_match_via_epg_passes_program_start_as_anchor(monkeypatch):
+    # bead t5e: each program is matched with its OWN broadcast instant as the
+    # anchor (not the generation target_date), so the matcher can gate candidate
+    # events to the live occurrence and exclude encores / the wrong night.
     n1 = datetime(2026, 6, 1, 23, tzinfo=UTC)
     n2 = datetime(2026, 6, 3, 23, tzinfo=UTC)
     progs = [
@@ -92,49 +96,27 @@ def test_match_via_epg_passes_each_program_window(monkeypatch):
     m = _bare_matcher(index)
     anchors = []
 
-    def fake_route(classified, sid, td, *, anchor_dt, anchor_end_dt):
-        anchors.append((anchor_dt, anchor_end_dt))
+    def fake_route(classified, sid, td, anchor_dt=None):
+        anchors.append(anchor_dt)
         return [_matched_outcome(event_id=classified.normalized.original)]
 
     monkeypatch.setattr(m, "_route_to_outcomes", fake_route)
     monkeypatch.setattr(m, "_outcome_to_result", lambda outcome, **kw: outcome)
     m._match_via_epg(100, "ESPN", "espn", date(2026, 6, 1))
 
-    assert anchors == [(p.start_dt, p.end_dt) for p in progs]
+    assert anchors == [progs[0].start_dt, progs[1].start_dt]
 
 
-@pytest.mark.parametrize(
-    ("guide_start_hm", "guide_end_hm", "matched"),
-    [
-        pytest.param((18, 0), (23, 15), True, id="epg-guru-long-slot"),
-        pytest.param((19, 30), (20, 0), True, id="legacy-tolerance"),
-        pytest.param((18, 0), (20, 15), False, id="kickoff-at-slot-end"),
-        pytest.param((18, 0), (20, 0), False, id="kickoff-after-slot"),
-        pytest.param((23, 15), (23, 59), False, id="unlabelled-replay"),
-    ],
-)
-@pytest.mark.parametrize("leagues", [("eng.1",), ("eng.1", "eng.2")], ids=["single", "multi"])
-def test_match_via_epg_checks_kickoff_against_live_slot(
-    guide_start_hm, guide_end_hm, matched, leagues
-):
-    kickoff = datetime(2026, 12, 2, 20, 15, tzinfo=UTC)
-    start = kickoff.replace(hour=guide_start_hm[0], minute=guide_start_hm[1])
-    end = kickoff.replace(hour=guide_end_hm[0], minute=guide_end_hm[1])
-    program = _prog(
-        title="Live: Premier League",
-        sub="Brentford v Arsenal",
-        cats=("Sports event",),
-        start=start,
-        end=end,
-    )
-    event = Event(
+@pytest.fixture
+def brentford_arsenal():
+    return Event(
         id="brentford-arsenal",
         provider="espn",
         name="Arsenal at Brentford",
         short_name="ARS @ BRE",
         league="eng.1",
         sport="soccer",
-        start_time=kickoff,
+        start_time=datetime(2026, 12, 2, 20, 15, tzinfo=UTC),
         status=EventStatus(state="scheduled"),
         home_team=Team(
             id="bre",
@@ -154,6 +136,35 @@ def test_match_via_epg_checks_kickoff_against_live_slot(
             league="eng.1",
             sport="soccer",
         ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("guide_start_hm", "guide_end_hm", "subtitle", "matched"),
+    [
+        pytest.param((18, 0), (23, 15), "Brentford v Arsenal", True, id="epg-guru-long-slot"),
+        pytest.param((19, 30), (20, 0), "Brentford v Arsenal", True, id="legacy-tolerance"),
+        pytest.param((18, 0), (20, 15), "Brentford v Arsenal", False, id="kickoff-at-slot-end"),
+        pytest.param((18, 0), (20, 0), "Brentford v Arsenal", False, id="kickoff-after-slot"),
+        pytest.param((23, 15), (23, 59), "Brentford v Arsenal", False, id="unlabelled-replay"),
+        pytest.param((18, 0), (23, 15), "Brentford", False, id="one-team-long-slot"),
+        pytest.param((19, 30), (20, 0), "Brentford", True, id="one-team-legacy-tolerance"),
+    ],
+)
+@pytest.mark.parametrize("leagues", [("eng.1",), ("eng.1", "eng.2")], ids=["single", "multi"])
+def test_match_via_epg_checks_kickoff_against_live_slot(
+    guide_start_hm, guide_end_hm, subtitle, matched, leagues, brentford_arsenal
+):
+    event = brentford_arsenal
+    kickoff = event.start_time
+    start = kickoff.replace(hour=guide_start_hm[0], minute=guide_start_hm[1])
+    end = kickoff.replace(hour=guide_end_hm[0], minute=guide_end_hm[1])
+    program = _prog(
+        title="Live: Premier League",
+        sub=subtitle,
+        cats=("Sports event",),
+        start=start,
+        end=end,
     )
     matcher = make_stream_matcher(leagues=leagues, epg_index=EPGProgramIndex({"espn": [program]}))
     service = Mock()
@@ -175,6 +186,27 @@ def test_match_via_epg_checks_kickoff_against_live_slot(
         assert results == []
 
 
+def test_long_epg_slot_keeps_existing_match_when_another_fixture_starts_later(brentford_arsenal):
+    late = brentford_arsenal
+    guide_start = late.start_time - timedelta(minutes=135)
+    early = replace(
+        late,
+        id="early",
+        start_time=guide_start + timedelta(minutes=30),
+        home_team=replace(late.home_team, name="Brentford FC", short_name="Brentford FC"),
+    )
+    program = _prog(title="Live: Premier League", sub="Brentford v Arsenal", start=guide_start)
+    matcher = make_stream_matcher(
+        leagues=("eng.1", "eng.2"), epg_index=EPGProgramIndex({"espn": [program]})
+    )
+    matcher._team_matcher = make_team_matcher(cache=Mock())
+    matcher._prefetched_events = {"eng.1": [late, early]}
+
+    (result,) = matcher._match_via_epg(100, "Sky Sports", "espn", guide_start.date())
+
+    assert result.event == early
+
+
 def test_match_via_epg_dedupes_same_event_keeping_nearest(monkeypatch):
     # Two programs (a pre-game block and the live game) match the SAME event.
     # Only the one nearest the event start (the live broadcast) is kept, so the
@@ -187,7 +219,7 @@ def test_match_via_epg_dedupes_same_event_keeping_nearest(monkeypatch):
     monkeypatch.setattr(
         m,
         "_route_to_outcomes",
-        lambda c, sid, td, **kw: [_matched_outcome(event_id="game1", start=ev_start)],
+        lambda c, sid, td, anchor_dt=None: [_matched_outcome(event_id="game1", start=ev_start)],
     )
     monkeypatch.setattr(m, "_outcome_to_result", lambda outcome, **kw: outcome)
 
@@ -255,7 +287,7 @@ def test_match_via_epg_drops_unmatched_outcomes(monkeypatch):
     monkeypatch.setattr(
         m,
         "_route_to_outcomes",
-        lambda c, sid, td, **kw: [MatchOutcome.failed(None)],  # not matched
+        lambda c, sid, td, anchor_dt=None: [MatchOutcome.failed(None)],  # not matched
     )
     assert m._match_via_epg(100, "ESPN", "espn", date(2026, 6, 1)) == []
 
@@ -341,7 +373,7 @@ def test_epg_racing_fallback_nascar_at_city(monkeypatch):
     # Simulate a mixed group: dominant type is "team_vs_team" (NASCAR is a minority)
     monkeypatch.setattr(m, "_get_dominant_event_type", lambda: "team_vs_team")
     monkeypatch.setattr(
-        m, "_route_to_outcomes", lambda c, sid, td, **kw: [MatchOutcome.failed(None)]
+        m, "_route_to_outcomes", lambda c, sid, td, anchor_dt=None: [MatchOutcome.failed(None)]
     )
     monkeypatch.setattr(
         m,
@@ -368,7 +400,9 @@ def test_epg_racing_fallback_f1_team_only(monkeypatch):
     m = _bare_matcher(index, team_streams_enabled=False, racing_leagues=("f1",))
     monkeypatch.setattr(m, "_get_dominant_event_type", lambda: "team_vs_team")
     routed = []
-    monkeypatch.setattr(m, "_route_to_outcomes", lambda c, sid, td, **kw: routed.append(1) or [])
+    monkeypatch.setattr(
+        m, "_route_to_outcomes", lambda c, sid, td, anchor_dt=None: routed.append(1) or []
+    )
     race_ev = SimpleNamespace(league="f1", id="monaco_gp", start_time=BASE, short_name="Monaco GP")
     monkeypatch.setattr(
         m,
@@ -392,12 +426,16 @@ def test_epg_racing_fallback_not_triggered_for_team_sport_title(monkeypatch):
     # racing match even in a mixed group with racing leagues present. The racing
     # fallback may attempt a match but the racing matcher returns no result for
     # a baseball title, so the final output is still empty.
-    prog = _prog(title="MLB Baseball", sub="Chicago Cubs at St. Louis Cardinals")
+    prog = _prog(
+        title="MLB Baseball",
+        sub="Chicago Cubs at St. Louis Cardinals",
+        end=BASE + timedelta(hours=1),
+    )
     index = EPGProgramIndex({"espn": [prog]})
     m = _bare_matcher(index, team_streams_enabled=True, racing_leagues=("nascar-cup",))
     monkeypatch.setattr(m, "_get_dominant_event_type", lambda: "team_vs_team")
     monkeypatch.setattr(
-        m, "_route_to_outcomes", lambda c, sid, td, **kw: [MatchOutcome.failed(None)]
+        m, "_route_to_outcomes", lambda c, sid, td, anchor_dt=None: [MatchOutcome.failed(None)]
     )
     monkeypatch.setattr(m, "_match_racing_event", lambda *a, **kw: MatchOutcome.failed(None))
     monkeypatch.setattr(m, "_outcome_to_result", lambda outcome, **kw: outcome)
@@ -415,7 +453,7 @@ def test_epg_racing_fallback_not_triggered_without_racing_leagues(monkeypatch):
     m = _bare_matcher(index, team_streams_enabled=True, racing_leagues=())
     monkeypatch.setattr(m, "_get_dominant_event_type", lambda: "team_vs_team")
     monkeypatch.setattr(
-        m, "_route_to_outcomes", lambda c, sid, td, **kw: [MatchOutcome.failed(None)]
+        m, "_route_to_outcomes", lambda c, sid, td, anchor_dt=None: [MatchOutcome.failed(None)]
     )
     racing_called = []
     monkeypatch.setattr(
@@ -440,7 +478,7 @@ def test_epg_racing_fallback_uses_racing_classification_in_result(monkeypatch):
     m = _bare_matcher(index, team_streams_enabled=True, racing_leagues=("nascar-cup",))
     monkeypatch.setattr(m, "_get_dominant_event_type", lambda: "team_vs_team")
     monkeypatch.setattr(
-        m, "_route_to_outcomes", lambda c, sid, td, **kw: [MatchOutcome.failed(None)]
+        m, "_route_to_outcomes", lambda c, sid, td, anchor_dt=None: [MatchOutcome.failed(None)]
     )
     monkeypatch.setattr(
         m,
@@ -475,7 +513,7 @@ def test_epg_racing_fallback_requires_text_evidence(monkeypatch):
     m = _bare_matcher(index, team_streams_enabled=True, racing_leagues=("f1",))
     monkeypatch.setattr(m, "_get_dominant_event_type", lambda: "team_vs_team")
     monkeypatch.setattr(
-        m, "_route_to_outcomes", lambda c, sid, td, **kw: [MatchOutcome.failed(None)]
+        m, "_route_to_outcomes", lambda c, sid, td, anchor_dt=None: [MatchOutcome.failed(None)]
     )
     racing_called = []
     monkeypatch.setattr(
@@ -708,7 +746,7 @@ def test_epg_no_match_records_programme_summary(monkeypatch):
     monkeypatch.setattr(
         m,
         "_route_to_outcomes",
-        lambda c, sid, td, **kw: [MatchOutcome.failed(None)],
+        lambda c, sid, td, anchor_dt=None: [MatchOutcome.failed(None)],
     )
     assert m._match_via_epg(100, "ESPN", "espn", date(2026, 6, 1)) == []
     detail = m._epg_no_match["espn"]
@@ -725,7 +763,7 @@ def test_reconcile_unmatched_linear_carries_no_epg_program_match(monkeypatch):
     monkeypatch.setattr(
         m,
         "_route_to_outcomes",
-        lambda c, sid, td, **kw: [MatchOutcome.failed(None)],
+        lambda c, sid, td, anchor_dt=None: [MatchOutcome.failed(None)],
     )
     epg = m._match_via_epg(100, "ESPN", "espn", date(2026, 6, 1))
     assert epg == []
@@ -822,7 +860,7 @@ def test_a_guide_that_was_read_keeps_no_epg_program_match(monkeypatch):
     monkeypatch.setattr(
         m,
         "_route_to_outcomes",
-        lambda c, sid, td, **kw: [MatchOutcome.failed(None)],
+        lambda c, sid, td, anchor_dt=None: [MatchOutcome.failed(None)],
     )
     epg = m._match_via_epg(100, "ESPN", "espn", date(2026, 6, 1))
     out = m._reconcile_epg([_skipped()], epg, "espn")
@@ -916,7 +954,7 @@ def test_attempted_programmes_that_bound_nothing_are_kept_with_their_reason(monk
     monkeypatch.setattr(
         m,
         "_route_to_outcomes",
-        lambda c, sid, td, **kw: [
+        lambda c, sid, td, anchor_dt=None: [
             MatchOutcome.failed(FailedReason.NO_EVENT_FOUND, detail="best=41 vs floor 60")
         ],
     )
@@ -939,7 +977,7 @@ def test_unbound_programmes_hang_on_one_row_only_and_are_capped(monkeypatch):
     monkeypatch.setattr(
         m,
         "_route_to_outcomes",
-        lambda c, sid, td, **kw: [MatchOutcome.failed(FailedReason.NO_EVENT_FOUND)],
+        lambda c, sid, td, anchor_dt=None: [MatchOutcome.failed(FailedReason.NO_EVENT_FOUND)],
     )
     epg = m._match_via_epg(100, "ESPN", "espn", date(2026, 6, 1))
     out = m._reconcile_epg([_skipped(), _skipped()], epg, "espn")

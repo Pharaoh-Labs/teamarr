@@ -54,7 +54,7 @@ from teamarr.consumers.matching.result import (
     MatchOutcome,
     ResultAggregator,
 )
-from teamarr.consumers.matching.team_matcher import TeamMatcher
+from teamarr.consumers.matching.team_matcher import ANCHOR_MATCH_TOLERANCE_SECONDS, TeamMatcher
 from teamarr.consumers.matching.tennis_matcher import TennisMatcher, has_court_evidence
 from teamarr.consumers.racing_segments import nearest_session
 from teamarr.consumers.stream_match_cache import (
@@ -1212,7 +1212,6 @@ class StreamMatcher:
         stream_id: int,
         target_date: date,
         anchor_dt: "datetime | None" = None,
-        anchor_end_dt: "datetime | None" = None,
     ) -> list[MatchOutcome]:
         """Route a classified stream to the right sub-matcher, returning outcomes.
 
@@ -1222,8 +1221,8 @@ class StreamMatcher:
         out to several (one per matched event). Callers handle PLACEHOLDER and
         TEAM_ONLY-disabled gating before reaching here.
 
-        For EPG matching, the programme start anchors the search to the live
-        occurrence. Team matchers also use the programme end to allow long lead-ins.
+        anchor_dt (EPG path only): the program's broadcast instant, used to gate
+        candidate events to the live occurrence (bead t5e).
         """
         if classified.category == StreamCategory.EVENT_CARD:
             return [self._match_event_card(classified, stream_id, target_date)]
@@ -1234,19 +1233,11 @@ class StreamMatcher:
         if classified.category == StreamCategory.TENNIS_MATCH:
             return self._match_tennis_event(classified, stream_id, target_date)
         if classified.category == StreamCategory.TEAM_ONLY:
-            return self._match_team_only(
-                classified, stream_id, target_date, anchor_dt=anchor_dt, anchor_end_dt=anchor_end_dt
-            )
+            return self._match_team_only(classified, stream_id, target_date, anchor_dt=anchor_dt)
         if classified.category == StreamCategory.ALL_STAR:
-            return self._match_all_star(
-                classified, stream_id, target_date, anchor_dt=anchor_dt, anchor_end_dt=anchor_end_dt
-            )
+            return self._match_all_star(classified, stream_id, target_date, anchor_dt=anchor_dt)
         # TEAM_VS_TEAM
-        return [
-            self._match_team_vs_team(
-                classified, stream_id, target_date, anchor_dt=anchor_dt, anchor_end_dt=anchor_end_dt
-            )
-        ]
+        return [self._match_team_vs_team(classified, stream_id, target_date, anchor_dt=anchor_dt)]
 
     def _match_via_epg(
         self,
@@ -1414,16 +1405,13 @@ class StreamMatcher:
             # classifies TEAM_ONLY, but with the full matchup in the
             # description it is morally TEAM_VS_TEAM, so the team-streams
             # toggle must not gate it).
+            start_dt, end_dt = program.start_dt, program.end_dt
             if classified.category == StreamCategory.TEAM_ONLY and not self._team_streams_enabled:
                 primary_outcomes: list[MatchOutcome] = []
             else:
                 primary_outcomes = list(
                     self._route_to_outcomes(
-                        classified,
-                        stream_id,
-                        target_date,
-                        anchor_dt=program.start_dt,
-                        anchor_end_dt=program.end_dt,
+                        classified, stream_id, target_date, anchor_dt=start_dt
                     )
                 )
 
@@ -1437,7 +1425,7 @@ class StreamMatcher:
             # Racing fallback for mixed groups (see _try_racing_fallback).
             if not matched_pairs and classified.category != StreamCategory.RACING_EVENT:
                 fallback = self._try_racing_fallback(
-                    epg_input, stream_id, target_date, anchor_dt=program.start_dt
+                    epg_input, stream_id, target_date, anchor_dt=start_dt
                 )
                 if fallback is not None:
                     matched_pairs.append(fallback)
@@ -1453,6 +1441,21 @@ class StreamMatcher:
                 desc_outcome = self._try_description_match(program, classified, stream_id)
                 if desc_outcome is not None:
                     matched_pairs.append((desc_outcome, classified))
+
+            # A long live slot can start well before kickoff (#1318). Retry only
+            # explicit matchups, after the existing match paths have had a chance.
+            if (
+                not matched_pairs
+                and classified.category == StreamCategory.TEAM_VS_TEAM
+                and start_dt is not None
+                and end_dt is not None
+                and (end_dt - start_dt).total_seconds() > ANCHOR_MATCH_TOLERANCE_SECONDS
+            ):
+                outcome = self._match_team_vs_team(
+                    classified, stream_id, target_date, anchor_dt=start_dt, anchor_end_dt=end_dt
+                )
+                if outcome.is_matched:
+                    matched_pairs.append((outcome, classified))
 
             if not matched_pairs:
                 # Keep what the pass saw for this programme, with the reason it
@@ -1480,8 +1483,8 @@ class StreamMatcher:
             for outcome, eff_classified in matched_pairs:
                 # Tag as EPG and attach the program's broadcast window (183.5).
                 outcome.match_method = MatchMethod.EPG
-                outcome.epg_program_start = program.start_dt
-                outcome.epg_program_end = program.end_dt
+                outcome.epg_program_start = start_dt
+                outcome.epg_program_end = end_dt
                 # Exception keywords read the programme, not "ESPN 2" (#829).
                 outcome.epg_program_title = epg_input
                 # Diagnostic: time from the guide start to the event start.
@@ -1489,8 +1492,8 @@ class StreamMatcher:
                 ev_start = getattr(ev, "start_time", None)
                 ev_id = getattr(ev, "id", None)
                 skew_s = (
-                    abs((ev_start - program.start_dt).total_seconds())
-                    if ev_start is not None and program.start_dt is not None
+                    abs((ev_start - start_dt).total_seconds())
+                    if ev_start is not None and start_dt is not None
                     else 0.0
                 )
                 logger.debug(
@@ -1498,7 +1501,7 @@ class StreamMatcher:
                     tvg_id,
                     stream_name[:32],
                     epg_input[:48],
-                    program.start_dt.isoformat() if program.start_dt else "?",
+                    start_dt.isoformat() if start_dt else "?",
                     ev_id or "?",
                     (getattr(ev, "short_name", None) or getattr(ev, "name", None) or "?")[:32],
                     ev_start.isoformat() if ev_start is not None else "?",
@@ -1892,7 +1895,6 @@ class StreamMatcher:
         stream_id: int,
         target_date: date,
         anchor_dt: "datetime | None" = None,
-        anchor_end_dt: "datetime | None" = None,
     ) -> list[MatchOutcome]:
         """Match a single-team branded stream, returning one outcome per matched event."""
         stream_tz = self._known_stream_tz(classified)
@@ -1909,7 +1911,6 @@ class StreamMatcher:
             prefetched_events=self._prefetched_events,
             stream_tz=stream_tz,
             anchor_dt=anchor_dt,
-            anchor_end_dt=anchor_end_dt,
         )
 
     def _match_all_star(
@@ -1918,7 +1919,6 @@ class StreamMatcher:
         stream_id: int,
         target_date: date,
         anchor_dt: "datetime | None" = None,
-        anchor_end_dt: "datetime | None" = None,
     ) -> list[MatchOutcome]:
         """Match a league All-Star stream to that league's All-Star event."""
         stream_tz = self._known_stream_tz(classified)
@@ -1935,7 +1935,6 @@ class StreamMatcher:
             prefetched_events=self._prefetched_events,
             stream_tz=stream_tz,
             anchor_dt=anchor_dt,
-            anchor_end_dt=anchor_end_dt,
         )
 
     def _match_event_card(

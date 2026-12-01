@@ -1518,7 +1518,7 @@ def _mixed_group_with_us_open(monkeypatch, events, **kw):
     monkeypatch.setattr(
         m,
         "_route_to_outcomes",
-        lambda c, sid, td, **kw: [MatchOutcome.failed(None)],
+        lambda c, sid, td, anchor_dt=None: [MatchOutcome.failed(None)],
     )
     return m
 
@@ -1655,7 +1655,7 @@ def test_epg_programme_naming_tournament_without_pair_or_court_falls_through(mon
     monkeypatch.setattr(
         m,
         "_route_to_outcomes",
-        lambda c, sid, td, **kw: routed.append(c) or [MatchOutcome.failed(None)],
+        lambda c, sid, td, anchor_dt=None: routed.append(c) or [MatchOutcome.failed(None)],
     )
     results = m._match_via_epg(
         stream_id=1, stream_name="ESPN", tvg_id="espn", target_date=date(2026, 9, 1)

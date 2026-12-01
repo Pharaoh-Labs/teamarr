@@ -83,7 +83,7 @@ ANCHOR_MATCH_TOLERANCE_SECONDS = 90 * 60
 
 
 def _eligible_anchor_distance_seconds(
-    event: Event, anchor_dt: datetime, anchor_end_dt: datetime | None
+    event: Event, anchor_dt: datetime, anchor_end_dt: datetime | None = None
 ) -> int | None:
     """Rank an eligible event by distance to the guide start, or reject it with None.
 
@@ -1053,7 +1053,6 @@ class TeamMatcher:
         prefetched_events: dict[str, list[Event]] | None = None,
         stream_tz: ZoneInfo | None = None,
         anchor_dt: "datetime | None" = None,
-        anchor_end_dt: "datetime | None" = None,
     ) -> list[MatchOutcome]:
         """Match a single-team branded stream (TEAM_ONLY) to all its events in the window.
 
@@ -1175,11 +1174,9 @@ class TeamMatcher:
             if event.id in seen_event_ids:
                 continue
 
-            if (
-                anchor_dt is not None
-                and _eligible_anchor_distance_seconds(event, anchor_dt, anchor_end_dt) is None
-            ):
-                continue
+            if anchor_dt is not None:
+                if _eligible_anchor_distance_seconds(event, anchor_dt) is None:
+                    continue
             if self._fixture_vetoes(identity_leagues, event.league):
                 identity_rejected += 1
                 continue
@@ -1265,7 +1262,6 @@ class TeamMatcher:
         prefetched_events: dict[str, list[Event]] | None = None,
         stream_tz: ZoneInfo | None = None,
         anchor_dt: "datetime | None" = None,
-        anchor_end_dt: "datetime | None" = None,
     ) -> list[MatchOutcome]:
         """Match an All-Star stream (ALL_STAR) to the league's All-Star event.
 
@@ -1289,7 +1285,6 @@ class TeamMatcher:
             prefetched_events: Optional pre-fetched events by league
             stream_tz: Timezone for interpreting stream dates (unused; symmetry)
             anchor_dt: EPG path — gate to the live occurrence near this instant
-            anchor_end_dt: EPG path — include starts inside the broadcast slot
 
         Returns:
             List of MatchOutcome — one per matched All-Star event, or a single
@@ -1348,11 +1343,9 @@ class TeamMatcher:
                 continue
             if not is_all_star_event(event):
                 continue
-            if (
-                anchor_dt is not None
-                and _eligible_anchor_distance_seconds(event, anchor_dt, anchor_end_dt) is None
-            ):
-                continue
+            if anchor_dt is not None:
+                if _eligible_anchor_distance_seconds(event, anchor_dt) is None:
+                    continue
             seen_event_ids.add(event.id)
             logger.debug(
                 "[ALL_STAR] Matched: stream_id=%d league=%s event=%s (%s vs %s)",
