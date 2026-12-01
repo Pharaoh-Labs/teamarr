@@ -1212,6 +1212,7 @@ class StreamMatcher:
         stream_id: int,
         target_date: date,
         anchor_dt: "datetime | None" = None,
+        anchor_end_dt: "datetime | None" = None,
     ) -> list[MatchOutcome]:
         """Route a classified stream to the right sub-matcher, returning outcomes.
 
@@ -1221,8 +1222,8 @@ class StreamMatcher:
         out to several (one per matched event). Callers handle PLACEHOLDER and
         TEAM_ONLY-disabled gating before reaching here.
 
-        anchor_dt (EPG path only): the program's broadcast instant, used to gate
-        candidate events to the live occurrence (bead t5e).
+        For EPG matching, the programme start anchors the search to the live
+        occurrence. Team matchers also use the programme end to allow long lead-ins.
         """
         if classified.category == StreamCategory.EVENT_CARD:
             return [self._match_event_card(classified, stream_id, target_date)]
@@ -1233,11 +1234,19 @@ class StreamMatcher:
         if classified.category == StreamCategory.TENNIS_MATCH:
             return self._match_tennis_event(classified, stream_id, target_date)
         if classified.category == StreamCategory.TEAM_ONLY:
-            return self._match_team_only(classified, stream_id, target_date, anchor_dt=anchor_dt)
+            return self._match_team_only(
+                classified, stream_id, target_date, anchor_dt=anchor_dt, anchor_end_dt=anchor_end_dt
+            )
         if classified.category == StreamCategory.ALL_STAR:
-            return self._match_all_star(classified, stream_id, target_date, anchor_dt=anchor_dt)
+            return self._match_all_star(
+                classified, stream_id, target_date, anchor_dt=anchor_dt, anchor_end_dt=anchor_end_dt
+            )
         # TEAM_VS_TEAM
-        return [self._match_team_vs_team(classified, stream_id, target_date, anchor_dt=anchor_dt)]
+        return [
+            self._match_team_vs_team(
+                classified, stream_id, target_date, anchor_dt=anchor_dt, anchor_end_dt=anchor_end_dt
+            )
+        ]
 
     def _match_via_epg(
         self,
@@ -1408,16 +1417,13 @@ class StreamMatcher:
             if classified.category == StreamCategory.TEAM_ONLY and not self._team_streams_enabled:
                 primary_outcomes: list[MatchOutcome] = []
             else:
-                # Anchor matching to the program's own broadcast instant (bead t5e).
-                # EPG titles carry no date/time, so a program would otherwise match
-                # purely by team names — and a series game whose title repeats across
-                # nights, or a post-game encore/replay, would bind to the wrong
-                # occurrence and anchor its attach/detach window to the wrong slot.
-                # The matcher gates candidate events to those airing within
-                # ANCHOR_MATCH_TOLERANCE of this instant (live broadcast only).
                 primary_outcomes = list(
                     self._route_to_outcomes(
-                        classified, stream_id, target_date, anchor_dt=program.start_dt
+                        classified,
+                        stream_id,
+                        target_date,
+                        anchor_dt=program.start_dt,
+                        anchor_end_dt=program.end_dt,
                     )
                 )
 
@@ -1478,9 +1484,7 @@ class StreamMatcher:
                 outcome.epg_program_end = program.end_dt
                 # Exception keywords read the programme, not "ESPN 2" (#829).
                 outcome.epg_program_title = epg_input
-                # Diagnostic: program slot vs matched event time. A large skew
-                # (Δ) is the tell-tale of a wrong-occurrence bind (bead t5e) —
-                # the program and the event it matched are hours/days apart.
+                # Diagnostic: time from the guide start to the event start.
                 ev = outcome.event
                 ev_start = getattr(ev, "start_time", None)
                 ev_id = getattr(ev, "id", None)
@@ -1836,6 +1840,7 @@ class StreamMatcher:
         stream_id: int,
         target_date: date,
         anchor_dt: "datetime | None" = None,
+        anchor_end_dt: "datetime | None" = None,
     ) -> MatchOutcome:
         """Match a team-vs-team stream."""
         stream_tz = self._known_stream_tz(classified)
@@ -1863,6 +1868,7 @@ class StreamMatcher:
                 sport_durations=self._sport_durations,
                 stream_tz=stream_tz,
                 anchor_dt=anchor_dt,
+                anchor_end_dt=anchor_end_dt,
             )
         else:
             return self._team_matcher.match_multi_league(
@@ -1877,6 +1883,7 @@ class StreamMatcher:
                 prefetched_events=self._prefetched_events,
                 stream_tz=stream_tz,
                 anchor_dt=anchor_dt,
+                anchor_end_dt=anchor_end_dt,
             )
 
     def _match_team_only(
@@ -1885,6 +1892,7 @@ class StreamMatcher:
         stream_id: int,
         target_date: date,
         anchor_dt: "datetime | None" = None,
+        anchor_end_dt: "datetime | None" = None,
     ) -> list[MatchOutcome]:
         """Match a single-team branded stream, returning one outcome per matched event."""
         stream_tz = self._known_stream_tz(classified)
@@ -1901,6 +1909,7 @@ class StreamMatcher:
             prefetched_events=self._prefetched_events,
             stream_tz=stream_tz,
             anchor_dt=anchor_dt,
+            anchor_end_dt=anchor_end_dt,
         )
 
     def _match_all_star(
@@ -1909,6 +1918,7 @@ class StreamMatcher:
         stream_id: int,
         target_date: date,
         anchor_dt: "datetime | None" = None,
+        anchor_end_dt: "datetime | None" = None,
     ) -> list[MatchOutcome]:
         """Match a league All-Star stream to that league's All-Star event."""
         stream_tz = self._known_stream_tz(classified)
@@ -1925,6 +1935,7 @@ class StreamMatcher:
             prefetched_events=self._prefetched_events,
             stream_tz=stream_tz,
             anchor_dt=anchor_dt,
+            anchor_end_dt=anchor_end_dt,
         )
 
     def _match_event_card(
