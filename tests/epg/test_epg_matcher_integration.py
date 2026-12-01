@@ -6,20 +6,27 @@ routing. This isolates the EPG logic: category gating, EPG/window tagging,
 fan-out, and reconciliation.
 """
 
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
 
 from teamarr.consumers.matching.classifier import StreamCategory
 from teamarr.consumers.matching.epg_index import EPGProgramIndex
 from teamarr.consumers.matching.matcher import MatchedStreamResult, StreamMatcher
 from teamarr.consumers.matching.result import FailedReason, MatchMethod, MatchOutcome
+from teamarr.core.types import Event, EventStatus, Team
 from teamarr.dispatcharr.types import DispatcharrProgram
-from tests.fakes import make_stream_matcher
+from tests.fakes import make_stream_matcher, make_team_matcher
 
 BASE = datetime(2026, 6, 1, 18, tzinfo=UTC)
 
 
-def _prog(title="MLB Baseball", sub="Chicago Cubs at St. Louis Cardinals", cats=(), start=BASE):
+def _prog(
+    title="MLB Baseball", sub="Chicago Cubs at St. Louis Cardinals", cats=(), start=BASE, end=None
+):
     return DispatcharrProgram.from_api(
         {
             "id": 1,
@@ -27,7 +34,7 @@ def _prog(title="MLB Baseball", sub="Chicago Cubs at St. Louis Cardinals", cats=
             "title": title,
             "sub_title": sub,
             "start_time": start.strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "end_time": (start + timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "end_time": (end or start + timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "epg_source": "ext",
             "custom_properties": {"categories": list(cats)} if cats else {},
         }
@@ -98,6 +105,106 @@ def test_match_via_epg_passes_program_start_as_anchor(monkeypatch):
     m._match_via_epg(100, "ESPN", "espn", date(2026, 6, 1))
 
     assert anchors == [progs[0].start_dt, progs[1].start_dt]
+
+
+@pytest.fixture
+def brentford_arsenal():
+    return Event(
+        id="brentford-arsenal",
+        provider="espn",
+        name="Arsenal at Brentford",
+        short_name="ARS @ BRE",
+        league="eng.1",
+        sport="soccer",
+        start_time=datetime(2026, 12, 2, 20, 15, tzinfo=UTC),
+        status=EventStatus(state="scheduled"),
+        home_team=Team(
+            id="bre",
+            provider="espn",
+            name="Brentford",
+            short_name="Brentford",
+            abbreviation="BRE",
+            league="eng.1",
+            sport="soccer",
+        ),
+        away_team=Team(
+            id="ars",
+            provider="espn",
+            name="Arsenal",
+            short_name="Arsenal",
+            abbreviation="ARS",
+            league="eng.1",
+            sport="soccer",
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("guide_start_hm", "guide_end_hm", "subtitle", "matched"),
+    [
+        pytest.param((18, 0), (23, 15), "Brentford v Arsenal", True, id="epg-guru-long-slot"),
+        pytest.param((19, 30), (20, 0), "Brentford v Arsenal", True, id="legacy-tolerance"),
+        pytest.param((18, 0), (20, 15), "Brentford v Arsenal", False, id="kickoff-at-slot-end"),
+        pytest.param((18, 0), (20, 0), "Brentford v Arsenal", False, id="kickoff-after-slot"),
+        pytest.param((23, 15), (23, 59), "Brentford v Arsenal", False, id="unlabelled-replay"),
+        pytest.param((18, 0), (23, 15), "Brentford", False, id="one-team-long-slot"),
+        pytest.param((19, 30), (20, 0), "Brentford", True, id="one-team-legacy-tolerance"),
+    ],
+)
+@pytest.mark.parametrize("leagues", [("eng.1",), ("eng.1", "eng.2")], ids=["single", "multi"])
+def test_match_via_epg_checks_kickoff_against_live_slot(
+    guide_start_hm, guide_end_hm, subtitle, matched, leagues, brentford_arsenal
+):
+    event = brentford_arsenal
+    kickoff = event.start_time
+    start = kickoff.replace(hour=guide_start_hm[0], minute=guide_start_hm[1])
+    end = kickoff.replace(hour=guide_end_hm[0], minute=guide_end_hm[1])
+    program = _prog(
+        title="Live: Premier League",
+        sub=subtitle,
+        cats=("Sports event",),
+        start=start,
+        end=end,
+    )
+    matcher = make_stream_matcher(leagues=leagues, epg_index=EPGProgramIndex({"espn": [program]}))
+    service = Mock()
+    service.get_provider_name.return_value = "espn"
+    service.get_events.side_effect = lambda league, day, **_: (
+        [event] if (league, day) == (event.league, kickoff.date()) else []
+    )
+    matcher._team_matcher = make_team_matcher(service=service, cache=Mock())
+    matcher._prefetched_events = {"eng.1": [event]}
+
+    results = matcher._match_via_epg(100, "Sky Sports Ultra HD 2", "espn", kickoff.date())
+
+    if matched:
+        (result,) = results
+        assert result.event == event
+        assert result.match_method == MatchMethod.EPG
+        assert (result.epg_program_start, result.epg_program_end) == (start, end)
+    else:
+        assert results == []
+
+
+def test_long_epg_slot_keeps_existing_match_when_another_fixture_starts_later(brentford_arsenal):
+    late = brentford_arsenal
+    guide_start = late.start_time - timedelta(minutes=135)
+    early = replace(
+        late,
+        id="early",
+        start_time=guide_start + timedelta(minutes=30),
+        home_team=replace(late.home_team, name="Brentford FC", short_name="Brentford FC"),
+    )
+    program = _prog(title="Live: Premier League", sub="Brentford v Arsenal", start=guide_start)
+    matcher = make_stream_matcher(
+        leagues=("eng.1", "eng.2"), epg_index=EPGProgramIndex({"espn": [program]})
+    )
+    matcher._team_matcher = make_team_matcher(cache=Mock())
+    matcher._prefetched_events = {"eng.1": [late, early]}
+
+    (result,) = matcher._match_via_epg(100, "Sky Sports", "espn", guide_start.date())
+
+    assert result.event == early
 
 
 def test_match_via_epg_dedupes_same_event_keeping_nearest(monkeypatch):
@@ -319,7 +426,11 @@ def test_epg_racing_fallback_not_triggered_for_team_sport_title(monkeypatch):
     # racing match even in a mixed group with racing leagues present. The racing
     # fallback may attempt a match but the racing matcher returns no result for
     # a baseball title, so the final output is still empty.
-    prog = _prog(title="MLB Baseball", sub="Chicago Cubs at St. Louis Cardinals")
+    prog = _prog(
+        title="MLB Baseball",
+        sub="Chicago Cubs at St. Louis Cardinals",
+        end=BASE + timedelta(hours=1),
+    )
     index = EPGProgramIndex({"espn": [prog]})
     m = _bare_matcher(index, team_streams_enabled=True, racing_leagues=("nascar-cup",))
     monkeypatch.setattr(m, "_get_dominant_event_type", lambda: "team_vs_team")

@@ -92,6 +92,15 @@ def test_reverse_alias_retry_keeps_the_anchor_gate():
     assert retry is None or not retry.is_matched
 
 
+def test_reverse_alias_retry_keeps_the_full_live_slot():
+    matcher = make_team_matcher()
+    ctx = _ctx(STREAM, KICKOFF - timedelta(hours=2))
+    ctx.anchor_end_dt = KICKOFF + timedelta(hours=2)
+    retry = matcher._try_reverse_alias_match(ctx, EVENTS, ["eng.1"])
+    assert retry is not None and retry.is_matched
+    assert retry.event is not None and retry.event.id == "401879290"
+
+
 def test_unanchored_name_path_is_unchanged():
     """A plain stream name (no EPG anchor) still matches through the retry."""
     matcher = make_team_matcher()

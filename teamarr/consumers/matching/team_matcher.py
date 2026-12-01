@@ -76,35 +76,32 @@ from teamarr.utilities.fuzzy_match import get_matcher, normalize_text
 
 logger = logging.getLogger(__name__)
 
-# EPG anchored matching (bead t5e). A live broadcast's EPG program starts at ~the
-# event's official start; encores/replays/"classic" re-airs and the next game in a
-# series air later. When an anchor instant is supplied (the program's start), a
-# candidate event must fall within this tolerance of it to match — the definitive,
-# category-independent guard against binding a stream to an encore or the wrong
-# occurrence.
-#
-# 90 minutes (chosen 2026-06-03): a team-sport event always runs >90 min, so the
-# earliest an encore can START is >90 min after the live start — outside the gate.
-# Meanwhile ±90 min absorbs the usual broadcast-vs-scheduled-start skew (pre-game
-# lead-in). Tighter than an hours-wide window on purpose: it also excludes the
-# OTHER game of a same-day doubleheader (hours apart). Trade-off: if a provider's
-# guide lists the live program >90 min off the event start, that event simply gets
-# no EPG stream (safe no-match) rather than a wrong-occurrence bind.
+# EPG anchored matching (bead t5e). Keep a tight tolerance around the guide
+# start for schedule skew and pregame lead-in. A longer lead-in can qualify
+# when the guide slot itself contains the event or session start (#1318).
 ANCHOR_MATCH_TOLERANCE_SECONDS = 90 * 60
 
 
-def _anchor_distance_seconds(event: Event, anchor_dt: datetime) -> int:
-    """Seconds from the programme's instant to the nearest airing of ``event``.
+def _eligible_anchor_distance_seconds(
+    event: Event, anchor_dt: datetime, anchor_end_dt: datetime | None = None
+) -> int | None:
+    """Rank an eligible event by distance to the guide start, or reject it with None.
 
     A multi-day event (a Test match, a race weekend) airs once per session,
     each on its own day at its own time, so the distance is to the nearest
     session start — ``event.start_time`` alone is day 1, and a day-2
     programme sat 24 h from it and was gated as a different occurrence
     (#1098: every Test day after the first read "No candidate in window").
-    An event with no sessions measures to its start as before.
+    The programme end extends eligibility, not the distance used for ranking.
     """
     instants = [event.start_time] + [s.start_time for s in (event.sessions or [])]
-    return min(abs(int((instant - anchor_dt).total_seconds())) for instant in instants)
+    distance = min(abs(int((instant - anchor_dt).total_seconds())) for instant in instants)
+    if distance <= ANCHOR_MATCH_TOLERANCE_SECONDS or (
+        anchor_end_dt is not None
+        and any(anchor_dt <= instant < anchor_end_dt for instant in instants)
+    ):
+        return distance
+    return None
 
 
 # "All-Star(s)" token used to recognise All-Star pseudo-teams in event names.
@@ -622,11 +619,12 @@ class MatchContext:
 
     # EPG matching (bead t5e): absolute broadcast instant of the matched program.
     # When set, same-team candidate events are ranked by absolute time proximity
-    # to this anchor (nearest wins, tolerance-bounded) instead of by calendar
+    # to this anchor (nearest eligible start wins) instead of by calendar
     # date — so a series game whose title repeats across nights, or a post-game
     # encore airing, binds to the correct occurrence. The match cache is bypassed
     # for anchored matches (same title, different instants must not collide).
     anchor_dt: "datetime | None" = None
+    anchor_end_dt: "datetime | None" = None
 
     # Sport durations for ongoing event detection (hours)
     sport_durations: dict[str, float] = field(default_factory=dict)
@@ -767,6 +765,7 @@ class TeamMatcher:
         sport_durations: dict[str, float] | None = None,
         stream_tz: ZoneInfo | None = None,
         anchor_dt: "datetime | None" = None,
+        anchor_end_dt: "datetime | None" = None,
     ) -> MatchOutcome:
         """Single-league matching - search only the specified league.
 
@@ -806,6 +805,7 @@ class TeamMatcher:
             team2=classified.team2,
             sport_durations=sport_durations or {},
             anchor_dt=anchor_dt,
+            anchor_end_dt=anchor_end_dt,
             search_leagues=(league,),
         )
 
@@ -858,6 +858,7 @@ class TeamMatcher:
         prefetched_events: dict[str, list["Event"]] | None = None,
         stream_tz: ZoneInfo | None = None,
         anchor_dt: "datetime | None" = None,
+        anchor_end_dt: "datetime | None" = None,
     ) -> MatchOutcome:
         """Multi-league matching with league hint detection.
 
@@ -906,6 +907,7 @@ class TeamMatcher:
             team2=classified.team2,
             sport_durations=sport_durations or {},
             anchor_dt=anchor_dt,
+            anchor_end_dt=anchor_end_dt,
             search_leagues=enabled_leagues,
             prefetched_events=prefetched_events,
         )
@@ -1172,11 +1174,8 @@ class TeamMatcher:
             if event.id in seen_event_ids:
                 continue
 
-            # EPG anchored matching (bead t5e): gate to the live occurrence near
-            # the program's broadcast instant (excludes encores / wrong night).
             if anchor_dt is not None:
-                anchor_skew = _anchor_distance_seconds(event, anchor_dt)
-                if anchor_skew > ANCHOR_MATCH_TOLERANCE_SECONDS:
+                if _eligible_anchor_distance_seconds(event, anchor_dt) is None:
                     continue
             if self._fixture_vetoes(identity_leagues, event.league):
                 identity_rejected += 1
@@ -1344,11 +1343,8 @@ class TeamMatcher:
                 continue
             if not is_all_star_event(event):
                 continue
-            # EPG anchored matching (bead t5e): gate to the live occurrence near
-            # the program's broadcast instant.
             if anchor_dt is not None:
-                anchor_skew = _anchor_distance_seconds(event, anchor_dt)
-                if anchor_skew > ANCHOR_MATCH_TOLERANCE_SECONDS:
+                if _eligible_anchor_distance_seconds(event, anchor_dt) is None:
                     continue
             seen_event_ids.add(event.id)
             logger.debug(
@@ -1930,14 +1926,12 @@ class TeamMatcher:
             )
 
         for league, event in candidates:
-            # EPG anchored matching (bead t5e): the candidate must air within the
-            # tolerance of the program's broadcast instant, else it is a different
-            # occurrence — an encore/replay or the next game in the series. This is
-            # the definitive, category-independent guard against encore binding.
             anchor_dist = 0
             if ctx.anchor_dt is not None:
-                anchor_dist = _anchor_distance_seconds(event, ctx.anchor_dt)
-                if anchor_dist > ANCHOR_MATCH_TOLERANCE_SECONDS:
+                anchor_dist = _eligible_anchor_distance_seconds(
+                    event, ctx.anchor_dt, ctx.anchor_end_dt
+                )
+                if anchor_dist is None:
                     gated_rejected += 1
                     continue
 
@@ -3340,11 +3334,10 @@ class TeamMatcher:
                     classified=ctx.classified,
                     team1=canonical1,
                     team2=canonical2,
-                    # The EPG anchor must survive the retry (#716). Without it
-                    # the 90-minute gate that just rejected every candidate as
-                    # CANDIDATES_GATED is silently dropped, and a highlights or
-                    # replay programme binds to the live event hours earlier.
+                    # Keep EPG timing on retry so aliases cannot bypass the
+                    # replay guard (#716) or lose the live slot (#1318).
                     anchor_dt=ctx.anchor_dt,
+                    anchor_end_dt=ctx.anchor_end_dt,
                     sport_durations=ctx.sport_durations,
                 )
 
