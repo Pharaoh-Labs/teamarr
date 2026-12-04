@@ -75,6 +75,13 @@ You need to add Teamarr's XMLTV URL as an EPG source in Dispatcharr first. Copy 
 
 ## Generation
 
+### ESPN HTTP 403 warning
+
+If ESPN refuses a request with HTTP 403, Teamarr shows a warning on every page.
+ESPN schedules and guide data can be incomplete. Each new ESPN 403 restarts
+the 15-minute warning window. The page reads Teamarr's health status to show
+or clear the warning. This check sends no requests to ESPN.
+
 ### Generation takes too long
 
 - Reduce **Event Lookahead** on the [Matching](matching/) page (shorter window = fewer events to check)

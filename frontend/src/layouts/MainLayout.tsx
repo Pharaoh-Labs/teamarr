@@ -1,5 +1,6 @@
 import { Link, NavLink, Outlet, useLocation } from "react-router"
-import { RuntimeModeBanner } from "@/components/RuntimeModeBanner"
+import { HealthBanners } from "@/components/HealthBanners"
+import { checkHealth } from "@/api/client"
 import {
   Moon,
   Sun,
@@ -36,11 +37,6 @@ const NAV_ITEMS: { to: string; label: string; icon: LucideIcon; step?: number }[
   { to: "/epg", label: "EPG", icon: CalendarDays, step: 4 },
   { to: "/channels", label: "Channels", icon: Tv, step: 5 },
 ]
-
-async function fetchHealth(): Promise<{ status: string; version: string; source_url: string }> {
-  const resp = await fetch("/health")
-  return resp.json()
-}
 
 const VISITED_STEPS_KEY = "teamarr.visitedSteps"
 
@@ -87,8 +83,9 @@ export function MainLayout() {
 
   const healthQuery = useQuery({
     queryKey: ["health"],
-    queryFn: fetchHealth,
-    staleTime: Infinity, // Version won't change during session
+    queryFn: checkHealth,
+    staleTime: 30_000,
+    refetchInterval: 30_000,
   })
 
   const version = healthQuery.data?.version || "v2.0.0"
@@ -375,7 +372,7 @@ export function MainLayout() {
       )}
 
       {/* Main Content */}
-      <RuntimeModeBanner />
+      <HealthBanners health={healthQuery.data} />
       <main className="max-w-[1440px] mx-auto px-4 py-4">
         <Outlet />
       </main>

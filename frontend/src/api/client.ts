@@ -89,7 +89,15 @@ export const api = {
 }
 
 // Health check (outside /api/v1)
-export async function checkHealth(): Promise<{ status: string }> {
+export interface HealthResponse {
+  status: string
+  version: string
+  source_url: string
+  runtime?: { scheduler_enabled: boolean; dry_run: boolean }
+  espn_recent_403?: boolean
+}
+
+export async function checkHealth(): Promise<HealthResponse> {
   const response = await fetch("/health")
   return handleResponse(response)
 }
