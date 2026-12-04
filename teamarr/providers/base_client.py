@@ -28,6 +28,7 @@ from dataclasses import dataclass
 import httpx
 
 from teamarr.utilities import call_metrics
+from teamarr.utilities.provider_health import record_espn_forbidden
 
 logger = logging.getLogger(__name__)
 
@@ -273,6 +274,8 @@ class BaseHTTPClient:
                 return response.json()
 
             except httpx.HTTPStatusError as e:
+                if self.PROVIDER == "espn" and e.response.status_code == 403:
+                    record_espn_forbidden()
                 if missing_ok and e.response.status_code == 404:
                     logger.debug("[%s] HTTP 404 for %s (expected miss)", self.LOG_TAG, url)
                     return None

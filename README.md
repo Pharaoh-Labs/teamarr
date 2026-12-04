@@ -31,6 +31,11 @@ docker compose up -d
 | `latest` | Stable release |
 | `dev` | Development builds |
 
+## Features
+
+- Teamarr warns you when ESPN refuses a request and schedules or guide data can be incomplete.
+  See [the ESPN warning](docs/guide/troubleshooting.md#espn-http-403-warning).
+
 ## Matching Performance
 
 Candidate token indexing and negative match caching are enabled by default.
