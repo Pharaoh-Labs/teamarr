@@ -34,7 +34,7 @@ These settings control how Teamarr communicates with ESPN's API. Most users don'
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `ESPN_MAX_WORKERS` | `100` / `50` / `24` | Maximum parallel workers for fetching data. Three defaults: 100 for team/event processing, 50 for cache refresh (which makes more API calls per league), 24 for the event-match prefetch. Setting the variable overrides all three. |
+| `ESPN_MAX_WORKERS` | `100` / `8` / `24` | Maximum parallel workers: 100 for team/event processing, 8 for ESPN cache refresh, 24 for event-match prefetch. ESPN cache refresh caps the configured value at 8; other providers' cache refresh defaults to 50. |
 | `ESPN_MAX_CONNECTIONS` | `100` | HTTP connection pool size |
 | `ESPN_TIMEOUT` | `10` | Request timeout in seconds |
 | `ESPN_RETRY_COUNT` | `3` | Number of retry attempts on failure |

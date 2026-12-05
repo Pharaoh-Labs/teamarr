@@ -18,8 +18,13 @@ from teamarr.services.league_mappings import get_league_mapping_service
 logger = logging.getLogger(__name__)
 
 
-def start_cache_refresh(db_factory: Callable[[], Any]) -> bool:
+def start_cache_refresh(db_factory: Callable[[], Any], *, if_needed: bool = False) -> bool:
     """Start one cache refresh worker, returning false when one already runs."""
+    if if_needed:
+        from teamarr.consumers.cache.refresh import CacheRefresher
+
+        if not CacheRefresher(db_factory).needs_refresh(max_age_days=1):
+            return False
     if not start_refresh():
         return False
 

@@ -33,7 +33,7 @@ ESPN_CRICKET_PANEL_URL = "https://site.web.api.espn.com/apis/site/v2/sports/cric
 # A day's panel is fetched once per format league per generation; memoise it
 # briefly so the ODI and T20I leagues share one request per day.
 _CRICKET_PANEL_TTL_SECONDS = 300
-ESPN_CORE_URL = "http://sports.core.api.espn.com/v2/sports"
+ESPN_CORE_URL = "https://sports.core.api.espn.com/v2/sports"
 ESPN_USER_AGENT = "curl/8.7.1"
 
 # UFC athlete endpoint (for fighter profiles)

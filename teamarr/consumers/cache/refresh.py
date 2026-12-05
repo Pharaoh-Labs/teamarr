@@ -3,6 +3,7 @@
 Refreshes team and league cache from all registered providers.
 """
 
+import json
 import logging
 import os
 import time
@@ -20,6 +21,7 @@ from teamarr.database.team_cache import (
 )
 from teamarr.providers import ProviderRegistry
 from teamarr.providers.espn.client import ESPNClient
+from teamarr.providers.espn.provider import ESPNProvider
 from teamarr.utilities import call_metrics
 from teamarr.utilities.provider_health import watch_espn_denials
 from teamarr.utilities.tz import utcnow_iso
@@ -62,8 +64,8 @@ class CacheRefresher:
 
     # Max parallel requests
     # Configurable via ESPN_MAX_WORKERS for users with DNS throttling (PiHole, AdGuard)
-    # Default is 50 (lower than team/event processors due to more API calls per league)
-    MAX_WORKERS = int(os.environ.get("ESPN_MAX_WORKERS", 50))
+    MAX_WORKERS = max(1, int(os.environ.get("ESPN_MAX_WORKERS", 50)))
+    ESPN_WORKERS = min(8, MAX_WORKERS)
     # Update progress every N leagues
     PROGRESS_UPDATE_INTERVAL = 5
 
@@ -106,8 +108,11 @@ class CacheRefresher:
         The refresh's provider calls are not a generation run's: the run-scoped
         counter ignores this thread and the worker pools below (#1145).
         """
-        with call_metrics.excluded(), watch_espn_denials() as denied:
-            return self._refresh(denied, progress_callback)
+        with call_metrics.background_refresh() as counts, watch_espn_denials() as denied:
+            result = self._refresh(denied, progress_callback)
+            result["provider_calls"] = dict(counts)
+            logger.info("[CACHE_REFRESH] Provider HTTP outcomes: %s", dict(counts))
+            return result
 
     def _refresh(
         self,
@@ -279,12 +284,25 @@ class CacheRefresher:
         from teamarr.database.provider_groups import save_provider_groups
 
         saved = 0
-        client = ESPNClient()
+        provider = ProviderRegistry.get("espn")
+        if not isinstance(provider, ESPNProvider):
+            return 0
+        client = provider.client
         for league_slug, (sport, espn_league, roots) in self.CONFERENCE_LEAGUES.items():
             if only_league is not None and league_slug != only_league:
                 continue
             season = self._conference_season(sport)
             try:
+                if only_league is None:
+                    with self._db() as conn:
+                        fresh = conn.execute(
+                            "SELECT 1 FROM provider_group_cache WHERE provider='espn' AND league=? "
+                            "AND season IN (?, ?) AND last_refreshed > datetime('now', '-7 days') "
+                            "LIMIT 1",
+                            (league_slug, season, season - 1),
+                        ).fetchone()
+                    if fresh:
+                        continue
                 with watch_espn_denials() as denied:
                     groups = self._fetch_conference_tree(client, sport, espn_league, season, roots)
                     if not groups and not denied.is_set():
@@ -336,20 +354,27 @@ class CacheRefresher:
             return ref.split(marker)[-1].split("?")[0].strip("/") or None
 
         groups: list[dict] = []
+        missing_children = False
         for root_id in root_group_ids:
             root_meta = client.get_season_group(sport, espn_league, season, root_id) or {}
             # shortName is the compact division label ('Division I' vs the
             # full 'NCAA Division I'); football names both the same.
             root_name = root_meta.get("shortName") or root_meta.get("name")
             children = client.get_season_group_children(sport, espn_league, season, root_id)
+            if children is None:
+                missing_children = True
             for item in (children or {}).get("items", []):
                 group_id = _ref_tail_id(item.get("$ref", ""), "groups")
                 if not group_id:
                     continue
                 meta = client.get_season_group(sport, espn_league, season, group_id)
-                if not meta or not meta.get("isConference"):
+                if not meta:
+                    raise ValueError(f"Incomplete conference metadata for group {group_id}")
+                if not meta.get("isConference"):
                     continue
                 team_refs = client.get_season_group_teams(sport, espn_league, season, group_id)
+                if team_refs is None:
+                    raise ValueError(f"Incomplete conference roster for group {group_id}")
                 team_ids = [
                     tid
                     for entry in (team_refs or {}).get("items", [])
@@ -369,6 +394,8 @@ class CacheRefresher:
                         "team_ids": team_ids,
                     }
                 )
+        if groups and missing_children:
+            raise ValueError("Incomplete conference divisions")
         return groups
 
     def refresh_race_feeds(self, only_league: str | None = None) -> dict[str, dict]:
@@ -419,15 +446,16 @@ class CacheRefresher:
         Returns:
             True if refresh was performed
         """
-        cache = TeamLeagueCache(self._db)
-        stats = cache.get_cache_stats()
-
-        if stats.is_stale or cache.is_cache_empty():
+        if self.needs_refresh(max_age_days):
             logger.info("[CACHE_REFRESH] Cache is stale or empty, refreshing...")
             result = self.refresh()
             return result["success"]
 
         return False
+
+    def needs_refresh(self, max_age_days: int) -> bool:
+        cache = TeamLeagueCache(self._db)
+        return cache.get_cache_stats(max_age_days).is_stale or cache.is_cache_empty()
 
     def refresh_league(self, league_code: str) -> dict:
         """Scoped team-cache refresh for a single league.
@@ -672,6 +700,17 @@ class CacheRefresher:
         total = len(all_leagues_with_sport)
         completed = 0
 
+        cached_labels = {}
+        if isinstance(provider, ESPNProvider):
+            with self._db() as conn:
+                cached_labels = {
+                    slug: (name, logo)
+                    for slug, name, logo in conn.execute(
+                        "SELECT league_slug, league_name, logo_url FROM league_cache "
+                        "WHERE provider='espn'"
+                    )
+                }
+
         def fetch_league_teams(league_slug: str, sport: str) -> tuple[dict, list[dict]]:
             """Fetch teams for a single league."""
             try:
@@ -683,10 +722,15 @@ class CacheRefresher:
                 logo_url = db_metadata["logo_url"] if db_metadata else None
 
                 # Fall back to ESPN API if not in leagues table
-                if (not logo_url or not league_name) and provider_name == "espn":
+                if isinstance(provider, ESPNProvider):
+                    cached_name, cached_logo = cached_labels.get(league_slug, (None, None))
+                    league_name = league_name or cached_name
+                    logo_url = logo_url or cached_logo
+                if (not logo_url or not league_name) and isinstance(provider, ESPNProvider):
                     try:
-                        client = ESPNClient()
-                        league_info_api = client.get_league_info(league_slug)
+                        league_info_api = provider.client.get_league_info(
+                            league_slug, provider._get_sport_league_from_db(league_slug)
+                        )
                         if league_info_api:
                             if not logo_url:
                                 logo_url = league_info_api.get("logo_url")
@@ -741,7 +785,8 @@ class CacheRefresher:
 
         # Fetch in parallel
         with ThreadPoolExecutor(
-            max_workers=self.MAX_WORKERS, initializer=call_metrics.exclude_current_thread
+            max_workers=self.ESPN_WORKERS if provider_name == "espn" else self.MAX_WORKERS,
+            initializer=call_metrics.exclude_current_thread,
         ) as executor:
             futures = {
                 executor.submit(copy_context().run, fetch_league_teams, slug, sport): (slug, sport)
@@ -780,12 +825,12 @@ class CacheRefresher:
     ) -> list[str]:
         """Return the actual league list the provider refresh will process."""
         supported_leagues = list(provider.get_supported_leagues())
-        if provider.name != "espn":
+        if not isinstance(provider, ESPNProvider):
             return supported_leagues
 
         if progress_callback:
             progress_callback("Discovering ESPN soccer leagues...", 5)
-        soccer_slugs = self._fetch_espn_soccer_league_slugs(progress_callback)
+        soccer_slugs = self._fetch_espn_soccer_league_slugs(provider.client, progress_callback)
         return supported_leagues + [slug for slug in soccer_slugs if slug not in supported_leagues]
 
     def _infer_sport_from_league(self, league_slug: str) -> str:
@@ -822,15 +867,27 @@ class CacheRefresher:
         return "sports"
 
     def _fetch_espn_soccer_league_slugs(
-        self, progress_callback: Callable[[str, int], None] | None = None
+        self, client: ESPNClient, progress_callback: Callable[[str, int], None] | None = None
     ) -> list[str]:
         """Fetch all ESPN soccer league slugs."""
-        client = ESPNClient(timeout=30)
-
+        key = "discovery:espn:soccer_slugs"
+        with self._db() as conn:
+            row = conn.execute(
+                "SELECT data_json FROM service_cache WHERE cache_key=? "
+                "AND datetime(expires_at) > datetime('now','localtime')",
+                (key,),
+            ).fetchone()
+        if row:
+            try:
+                cached = json.loads(row[0])
+                if isinstance(cached, list) and cached and all(isinstance(s, str) for s in cached):
+                    return cached
+            except (TypeError, ValueError):
+                logger.warning("[CACHE_REFRESH] Invalid cached soccer directory; fetching again")
         try:
             data = client.get_soccer_leagues()
-            if not data:
-                return []
+            if not data or not data.get("items"):
+                raise ValueError("missing soccer league directory")
 
             # Extract league refs and fetch slugs
             league_refs = data.get("items", [])
@@ -840,7 +897,7 @@ class CacheRefresher:
 
             # Fetch slugs in parallel
             with ThreadPoolExecutor(
-                max_workers=self.MAX_WORKERS, initializer=call_metrics.exclude_current_thread
+                max_workers=self.ESPN_WORKERS, initializer=call_metrics.exclude_current_thread
             ) as executor:
                 futures = {
                     executor.submit(
@@ -860,17 +917,24 @@ class CacheRefresher:
                         )
 
                     slug = future.result()
-                    if slug and self._should_include_soccer_league(slug):
+                    if not slug:
+                        raise ValueError("missing soccer league slug")
+                    if self._should_include_soccer_league(slug):
                         slugs.append(slug)
 
             logger.info("[CACHE_REFRESH] Found %d ESPN soccer leagues", len(slugs))
+            if len(futures) != total:
+                raise ValueError("missing soccer league reference")
+            with self._db() as conn:
+                conn.execute(
+                    "INSERT OR REPLACE INTO service_cache (cache_key,data_json,expires_at) "
+                    "VALUES (?,?,strftime('%Y-%m-%dT%H:%M:%f','now','localtime','+7 days'))",
+                    (key, json.dumps(sorted(slugs))),
+                )
             return slugs
 
         except Exception as e:
-            logger.error("[CACHE_REFRESH] Failed to fetch ESPN soccer leagues: %s", e)
-            return []
-        finally:
-            client.close()
+            raise RuntimeError(f"ESPN soccer discovery incomplete; keeping prior cache: {e}") from e
 
     def _should_include_soccer_league(self, slug: str) -> bool:
         """Filter out junk soccer leagues."""

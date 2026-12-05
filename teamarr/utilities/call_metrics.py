@@ -24,6 +24,7 @@ import threading
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 
 _lock = threading.Lock()
 # Threads whose calls are not the run's (#1145): the team/league cache
@@ -37,6 +38,28 @@ _calls: Counter[str] = Counter()
 _rate_limits: Counter[str] = Counter()
 _failures: Counter[str] = Counter()
 _suppressed: Counter[str] = Counter()
+_background_counts: ContextVar[Counter[str] | None] = ContextVar("background_counts", default=None)
+
+
+@contextmanager
+def background_refresh() -> Iterator[Counter[str]]:
+    """Collect one refresh's outcomes, including workers run under copy_context()."""
+    counts: Counter[str] = Counter()
+    token = _background_counts.set(counts)
+    try:
+        with excluded():
+            yield counts
+    finally:
+        _background_counts.reset(token)
+
+
+def _outside_generation(provider: str, outcome: str) -> bool:
+    counts = _background_counts.get()
+    if counts is not None:
+        with _lock:
+            counts[f"{provider}:{outcome}"] += 1
+        return True
+    return _is_excluded()
 
 
 def _endpoint_label(value: str) -> str:
@@ -87,7 +110,7 @@ def record_call(provider: str, endpoint: str) -> None:
     ``endpoint`` may be a bare label (e.g. ``"summary"``) or a URL/path — the
     latter is reduced to its last path segment so cardinality stays low.
     """
-    if _is_excluded():
+    if _outside_generation(provider, "success"):
         return
     label = _endpoint_label(endpoint)
     with _lock:
@@ -96,7 +119,7 @@ def record_call(provider: str, endpoint: str) -> None:
 
 def record_rate_limit(provider: str, endpoint: str) -> None:
     """Count one 429 answer, whether or not a later retry recovers the call."""
-    if _is_excluded():
+    if _outside_generation(provider, "rate_limit"):
         return
     label = _endpoint_label(endpoint)
     with _lock:
@@ -110,7 +133,7 @@ def record_failure(provider: str, endpoint: str, reason: str) -> None:
     word for a transport failure (``"connection"``). Retries of one request
     are one failure — the caller records only when it gives up.
     """
-    if _is_excluded():
+    if _outside_generation(provider, f"failure:{reason}"):
         return
     label = _endpoint_label(endpoint)
     with _lock:
@@ -119,7 +142,7 @@ def record_failure(provider: str, endpoint: str, reason: str) -> None:
 
 def record_suppressed(provider: str, endpoint: str) -> None:
     """Count a skipped request separately from actual HTTP outcomes."""
-    if not _is_excluded():
+    if not _outside_generation(provider, "suppressed"):
         with _lock:
             _suppressed[f"{provider}:{_endpoint_label(endpoint)}"] += 1
 
