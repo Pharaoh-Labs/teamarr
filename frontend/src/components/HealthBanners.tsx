@@ -15,7 +15,7 @@ export function HealthBanners({ health }: { health?: HealthResponse }) {
               <TriangleAlert aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0" />
               <div>
                 <p className="font-bold">ESPN data may be incomplete</p>
-                <p>ESPN refused a request (HTTP 403). Some games or guide listings may be missing.</p>
+                <p>ESPN repeatedly refused requests. Some games or guide listings may be missing.</p>
               </div>
             </div>
           </div>

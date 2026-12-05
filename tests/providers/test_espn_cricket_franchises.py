@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from teamarr.core import IncompleteEvents
 from teamarr.providers.espn.client import ESPNClient
 from teamarr.providers.espn.provider import ESPNProvider
 
@@ -25,7 +26,7 @@ def provider_for(league):
     client = MagicMock()
     year = 2027 if league == "sa20" else 2026
     client.get_cricket_season.side_effect = lambda slug, season=None: (
-        payload if season in (None, year) else None
+        payload if season in (None, year) else {"events": []}
     )
     source = MagicMock()
     source.get_mapping.return_value = SimpleNamespace(
@@ -146,7 +147,7 @@ def test_season_cache_single_flights_and_expires():
         request.assert_called_once_with(
             "https://site.api.espn.com/apis/site/v2/sports/cricket/21266/scoreboard",
             {"season": 2026},
-            missing_ok=True,
+            missing_result={"events": []},
         )
         client._cricket_season_cache.clear()
         client.get_cricket_season("21266", 2026)
@@ -163,6 +164,19 @@ def test_failed_season_has_short_cooldown_not_successful_empty_payload():
         assert (entry.expires_at - entry.last_accessed).total_seconds() <= 30
         client._cricket_season_cache.clear()
         assert client.get_cricket_season("21266", 2026) == FIXTURE["mlc"]
+
+
+def test_one_denied_season_keeps_available_fixtures_but_not_as_a_complete_day():
+    provider, payload = provider_for("mlc")
+    day = date.fromisoformat(next(e["date"] for e in payload["events"] if e.get("id"))[:10])
+    confirmed = provider.get_events("mlc", day)
+    assert confirmed and not isinstance(confirmed, IncompleteEvents)
+    provider._client.get_cricket_season.side_effect = (
+        lambda slug, season=None: None if season == day.year - 1 else payload
+    )
+    partial = provider.get_events("mlc", day)
+    assert isinstance(partial, IncompleteEvents)
+    assert partial == confirmed
 
 
 def test_empty_success_is_cached_but_invalid_payload_is_not_a_schedule():
@@ -187,7 +201,7 @@ def test_missing_season_year_is_not_a_warning(caplog):
     http = type("Http", (), {"get": lambda self, url, params=None: missing})()
     with patch.object(client, "_get_client", return_value=http):
         with caplog.at_level(logging.DEBUG, logger="teamarr.providers.base_client"):
-            assert client.get_cricket_season("21275", 2026) is None
+            assert client.get_cricket_season("21275", 2026) == {"events": []}
             season_levels = [r.levelno for r in caplog.records if "404" in r.getMessage()]
             assert season_levels == [logging.DEBUG]
             caplog.clear()
