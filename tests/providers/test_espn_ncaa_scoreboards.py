@@ -45,17 +45,20 @@ def test_ncaa_coverage_uses_all_configured_subdivision_groups(monkeypatch):
     assert all("limit" not in params for _, params in calls)
 
 
-def test_ncaa_scoreboard_warns_when_a_group_looks_capped(monkeypatch, caplog):
-    """Exactly 25 events is ESPN's capped-response shape, never a real slate."""
+def test_ncaa_scoreboard_does_not_warn_on_a_25_event_slate(monkeypatch, caplog):
+    """A real slate can hold exactly 25 events; the count alone says nothing (#1330)."""
     client, _ = _client_with_responses(
         monkeypatch,
         {"90": {"events": [{"id": str(i)} for i in range(25)]}, "35": {"events": []}},
     )
 
     with caplog.at_level("WARNING", logger="teamarr.providers.espn.client"):
-        client.get_scoreboard("college-football", "20260905", ("football", "college-football"))
+        result = client.get_scoreboard(
+            "college-football", "20260905", ("football", "college-football")
+        )
 
-    assert any("may be capping" in r.message for r in caplog.records)
+    assert len(result["events"]) == 25
+    assert not caplog.records
 
 
 def test_ncaa_scoreboard_deduplicates_events_from_overlapping_groups(monkeypatch):
