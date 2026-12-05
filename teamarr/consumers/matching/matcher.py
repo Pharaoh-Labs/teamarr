@@ -64,7 +64,7 @@ from teamarr.consumers.stream_match_cache import (
     get_generation_counter,
     increment_generation_counter,
 )
-from teamarr.core import Event
+from teamarr.core import Event, IncompleteEvents
 from teamarr.database.leagues import get_leagues_bulk
 from teamarr.services import SportsDataService
 from teamarr.utilities.event_status import is_event_final
@@ -87,8 +87,8 @@ class _PrefetchSlot:
     it. ``reused`` marks a slot already served from ``shared_events`` — it must
     not be written back, since it came from there.
 
-    ``failed`` marks a slot whose fetch raised. Its empty ``events`` is an
-    absence of knowledge, not an answer, so it must not be written back either:
+    ``failed`` marks a slot whose fetch raised or returned incomplete coverage.
+    Its available games can be matched, but it must not be written back:
     ``shared_events`` treats an empty-but-freshly-fetched entry as authoritative
     (``shared_events or not was_cache_only or ...``), so publishing one would
     silently blank that league/date for every later group in the run instead of
@@ -880,6 +880,8 @@ class StreamMatcher:
             league_events: list[Event] = []
             for slot in slots:
                 league_events.extend(slot.events)
+                if isinstance(slot.events, IncompleteEvents):
+                    slot.failed = True
                 # Reused slots came FROM shared_events; failed slots know
                 # nothing (see _PrefetchSlot). Neither is ours to publish.
                 if self._shared_events is not None and not slot.reused and not slot.failed:

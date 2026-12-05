@@ -16,10 +16,12 @@ from datetime import datetime, timedelta
 
 from teamarr.consumers.event_epg import POSTPONED_LABEL, is_event_postponed
 from teamarr.core import Event, Programme, TeamStats
+from teamarr.core.sports import supports_team_stats
 from teamarr.services.sports_data import SportsDataService
 from teamarr.templates.conditions import get_condition_selector
 from teamarr.templates.context import GameContext, Odds, TeamChannelContext, TemplateContext
 from teamarr.templates.resolver import TemplateResolver
+from teamarr.templates.stats_usage import needs_team_stats
 from teamarr.utilities.event_status import event_end_time
 from teamarr.utilities.sports import get_sport_duration
 from teamarr.utilities.time_blocks import create_filler_chunks
@@ -162,9 +164,13 @@ class EventFillerGenerator:
         epg_start = options.epg_start or datetime.now(event_start.tzinfo)
         epg_end = options.epg_end or (event_end + timedelta(hours=options.postgame_buffer_hours))
 
-        # Build context once - event filler uses single context, no suffixes
         context = self._build_event_context(
-            event, card_segment=card_segment, exception_keyword=exception_keyword
+            event,
+            card_segment=card_segment,
+            exception_keyword=exception_keyword,
+            include_stats=self._needs_team_stats(
+                config, epg_start < event_start, event_end < epg_end
+            ),
         )
 
         # Generate pregame filler
@@ -260,7 +266,12 @@ class EventFillerGenerator:
 
         # Build context once
         context = self._build_event_context(
-            event, card_segment=card_segment, exception_keyword=exception_keyword
+            event,
+            card_segment=card_segment,
+            exception_keyword=exception_keyword,
+            include_stats=self._needs_team_stats(
+                config, epg_start < event_start, event_end < epg_end
+            ),
         )
 
         # Generate pregame filler
@@ -403,11 +414,32 @@ class EventFillerGenerator:
 
         return programmes
 
+    @staticmethod
+    def _needs_team_stats(config: EventFillerConfig, pregame: bool, postgame: bool) -> bool:
+        for active, template, rows in (
+            (pregame and config.pregame_enabled, config.pregame_template, config.pregame_rows),
+            (postgame and config.postgame_enabled, config.postgame_template, config.postgame_rows),
+        ):
+            if active and needs_team_stats(
+                (
+                    template.title,
+                    template.subtitle,
+                    template.description,
+                    template.art_url,
+                    *template.description_fallbacks,
+                    *config.xmltv_categories,
+                ),
+                rows,
+            ):
+                return True
+        return False
+
     def _build_event_context(
         self,
         event: Event,
         card_segment: str | None = None,
         exception_keyword: str | None = None,
+        include_stats: bool = True,
     ) -> TemplateContext:
         """Build template context for event filler.
 
@@ -432,14 +464,15 @@ class EventFillerGenerator:
             team_short_name=event.home_team.short_name,
         )
 
-        # Fetch team stats if service is available
-        # Skip for combat sports - fighters don't have team stats endpoints
-        if event.sport in ("mma", "boxing"):
-            home_stats = None
-            away_stats = None
-        else:
-            home_stats = self._get_team_stats(event.home_team.id, event.league)
-            away_stats = self._get_team_stats(event.away_team.id, event.league)
+        def stats_for(team_id: str) -> TeamStats | None:
+            if include_stats and supports_team_stats(
+                team_id, event.sport, event.league, event.provider
+            ):
+                return self._get_team_stats(team_id, event.league)
+            return None
+
+        home_stats = stats_for(event.home_team.id)
+        away_stats = stats_for(event.away_team.id)
 
         # Build odds from event data (home team perspective)
         odds = self._build_odds(event.odds_data, is_home=True) if event.odds_data else None

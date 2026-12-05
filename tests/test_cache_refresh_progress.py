@@ -161,6 +161,7 @@ def test_denied_soccer_discovery_keeps_catalog_and_last_success(db_factory, monk
     refresher = CacheRefresher(db_factory=db_factory)
     refresher._update_meta(23, 420, 1, None)
     with db_factory() as conn:
+        conn.execute("DELETE FROM league_cache WHERE provider='espn'")
         before = tuple(
             conn.execute(
                 "SELECT last_full_refresh, leagues_count, teams_count FROM cache_meta WHERE id=1"
@@ -174,6 +175,9 @@ def test_denied_soccer_discovery_keeps_catalog_and_last_success(db_factory, monk
     )
     saved = []
     monkeypatch.setattr(refresher, "_save_cache", lambda *args: saved.append(args))
+    monkeypatch.setattr(refresher, "refresh_conferences", lambda: 0)
+    monkeypatch.setattr(refresher, "refresh_race_feeds", lambda: {})
+    monkeypatch.setattr(refresher, "_refresh_soccer_team_leagues", lambda: 0)
     requests = []
 
     def deny(request):
@@ -192,22 +196,20 @@ def test_denied_soccer_discovery_keeps_catalog_and_last_success(db_factory, monk
     with httpx.Client(transport=httpx.MockTransport(deny)) as http:
         espn._client = http
         first = refresher.refresh()
-        second = refresher.refresh()
-        assert not first["success"] and not second["success"]
+        assert not first["success"]
         assert first["provider_calls"] == {"espn:success": 1, "espn:failure:403": 1}
-        assert second["provider_calls"] == {"espn:suppressed": 1}
     assert len(requests) == 2
     assert call_metrics.snapshot() == {}
     assert call_metrics.failures_snapshot() == {}
     assert call_metrics.suppressed_snapshot() == {}
-    assert not saved
+    assert len(saved) == 1
     with db_factory() as conn:
         after = conn.execute(
             "SELECT last_full_refresh, leagues_count, teams_count, last_error FROM cache_meta "
             "WHERE id=1"
         ).fetchone()
         assert tuple(after[:3]) == before
-        assert "keeping prior cache" in after[3]
+        assert "saved complete leagues" in after[3]
 
 
 def test_conferences_skip_recent_trees_and_retry_old_ones(db_factory, monkeypatch):

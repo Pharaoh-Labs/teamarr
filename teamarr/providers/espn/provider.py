@@ -16,6 +16,7 @@ from teamarr.core import (
     SEASON_REGULAR,
     Event,
     EventStatus,
+    IncompleteEvents,
     LeagueMappingSource,
     RacingSession,
     SportsProvider,
@@ -23,11 +24,17 @@ from teamarr.core import (
     TeamStats,
     Venue,
 )
-from teamarr.core.sports import normalize_sport
+from teamarr.core.sports import (
+    ESPN_LEAGUES_WITHOUT_TEAMS,
+    ESPN_MMA_LEAGUES,
+    normalize_sport,
+    supports_team_stats,
+)
 from teamarr.providers.espn.client import (
     COLLEGE_SCOREBOARD_DIVISIONS,
     ESPN_TEAM_ID_CORRECTIONS,
     ESPNClient,
+    PartialScoreboard,
     league_publishes_rankings,
     scoreboard_groups_for_divisions,
 )
@@ -305,8 +312,8 @@ class ESPNProvider(
     ) -> list[Event]:
         """Every match of one format on the day's score panel, deduped by event id."""
         data = self._client.get_cricket_panel(target_date.strftime("%Y%m%d"))
-        if not data:
-            return []
+        if data is None or not isinstance(data.get("scores"), list):
+            return IncompleteEvents()
         wanted = self.CRICKET_PANEL_FORMATS[format_key]
         events: list[Event] = []
         seen: set[str] = set()
@@ -378,8 +385,8 @@ class ESPNProvider(
             data = self._client.get_mma_scoreboard(
                 self._espn_mma_slug(league, sport_league), window
             )
-            if not data:
-                return []
+            if data is None or not isinstance(data.get("events"), list):
+                return IncompleteEvents()
             # Mixin handles: pure parsing only. The ±1-day fetch window IS the
             # superset; segment-aware date membership (a card touching two
             # days belongs to both, #345) is decided by the user-day window
@@ -408,9 +415,10 @@ class ESPNProvider(
         data = self._client.get_scoreboard(
             league, date_str, sport_league, self._scoreboard_groups(league)
         )
-        if not data:
-            return []
-        return self._parse_scoreboard_payload(data, league)
+        if data is None or not isinstance(data.get("events"), list):
+            return IncompleteEvents()
+        events = self._parse_scoreboard_payload(data, league)
+        return IncompleteEvents(events) if isinstance(data, PartialScoreboard) else events
 
     def _parse_scoreboard_payload(self, data: dict, league: str) -> list[Event]:
         # Capture league name from scoreboard for discovered leagues
@@ -798,7 +806,7 @@ class ESPNProvider(
     # a new promotion is a schema.sql row — this set is only the fallback for
     # when that lookup can't answer (see _is_mma), and the source of truth for
     # the endpoint-capability sets below.
-    MMA_LEAGUES = {"ufc", "pfl", "lfa"}
+    MMA_LEAGUES = ESPN_MMA_LEAGUES
 
     # Leagues without summary endpoint support
     # These leagues only have scoreboard data - no per-event detail endpoint
@@ -812,13 +820,7 @@ class ESPNProvider(
     # - Olympics: teams only in events, no team filtering/import needed
     # - Tennis: players ride as Teams with synthetic player_* ids (scoreboard
     #   athlete ids are null); ESPN's teams endpoints 400 on them (#282)
-    LEAGUES_WITHOUT_TEAMS = MMA_LEAGUES | {
-        "boxing",
-        "olympics-mens-ice-hockey",
-        "olympics-womens-ice-hockey",
-        "atp",
-        "wta",
-    }
+    LEAGUES_WITHOUT_TEAMS = ESPN_LEAGUES_WITHOUT_TEAMS
 
     def get_event(self, event_id: str, league: str) -> Event | None:
         """Fetch single event with full details from summary endpoint."""
@@ -1570,8 +1572,10 @@ class ESPNProvider(
         """
         # Get sport/league from database config
         sport_league = self._get_sport_league_from_db(league)
-        if sport_league and sport_league[0] == "cricket":
-            return None  # Cricket's team endpoint has no record/statistics payload.
+        if not supports_team_stats(
+            team_id, sport_league[0] if sport_league else "", league, "espn"
+        ):
+            return None
 
         data = self._client.get_team(league, team_id, sport_league)
         if not data or "team" not in data:

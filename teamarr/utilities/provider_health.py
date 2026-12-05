@@ -4,11 +4,7 @@ import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from time import monotonic
 
-_ESPN_FORBIDDEN_WINDOW_SECONDS = 15 * 60
-_lock = threading.Lock()
-_last_espn_forbidden: float | None = None
 _denial_watch: ContextVar[threading.Event | None] = ContextVar("espn_denial_watch", default=None)
 
 
@@ -29,17 +25,8 @@ def mark_espn_read_denied() -> None:
         missed.set()
 
 
-def record_espn_forbidden() -> None:
-    """Record an HTTP 403 response to a normal ESPN request."""
-    global _last_espn_forbidden
-    with _lock:
-        _last_espn_forbidden = monotonic()
-
-
 def espn_recently_forbidden() -> bool:
-    """Read the signal without making a provider request."""
-    with _lock:
-        return (
-            _last_espn_forbidden is not None
-            and monotonic() - _last_espn_forbidden < _ESPN_FORBIDDEN_WINDOW_SECONDS
-        )
+    """Report an open host circuit or a probe that recovered in the last minute."""
+    from teamarr.providers.base_client import _espn_forbidden
+
+    return any(gate.warn() for gate in _espn_forbidden.values())

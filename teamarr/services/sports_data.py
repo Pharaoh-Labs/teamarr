@@ -22,6 +22,7 @@ from teamarr.core import (
     GENERATED_PREVIEW_FIELDS,
     KNOCKOUT_FIELDS,
     Event,
+    IncompleteEvents,
     SportsProvider,
     Team,
     TeamStats,
@@ -220,6 +221,8 @@ def _read_cached_event(value: Event | dict) -> Event:
 
 
 def _encode_cache_value(value: Any) -> Any:
+    if isinstance(value, dict) and "fresh_until" in value and "events" in value:
+        return {**value, "events": _encode_cache_value(value["events"])}
     if isinstance(value, Event):
         return event_to_dict(value)
     if isinstance(value, list) and value and isinstance(value[0], Event):
@@ -237,6 +240,8 @@ def _decode_cache_value(key: str, value: Any) -> Any:
         return item
 
     kind = key.split(":", 1)[0]
+    if kind == "events_raw" and isinstance(value, dict) and isinstance(value.get("events"), list):
+        return {**value, "events": [decode_event(item) for item in value["events"]]}
     if kind == "event":
         return decode_event(value)
     if kind in {"events_v2", "events_raw", "schedule"} and isinstance(value, list):
@@ -347,7 +352,9 @@ class SportsDataService:
                        Use for older dates where we don't want to fetch.
 
         Returns:
-            List of events (may be empty if cache_only and not cached)
+            List of events (may be empty if cache_only and not cached).
+            An IncompleteEvents result can be used for matching, but must not
+            be shared as an authoritative answer for this date.
         """
         # v2 (#590): results are filtered to the user-local day window below,
         # so the cache entry's meaning depends on the user's timezone — key it
@@ -403,11 +410,10 @@ class SportsDataService:
                     # unioning the provider's own day buckets (#601) — a
                     # day-bucketed API can't honour "return ±1 day" on its own.
                     window = user_day_window(target_date)
-                    events = [
-                        e
-                        for e in self._fetch_provider_span(provider, league, target_date)
-                        if event_intersects(e, window)
-                    ]
+                    span = self._fetch_provider_span(provider, league, target_date)
+                    events = [e for e in span if event_intersects(e, window)]
+                    if isinstance(span, IncompleteEvents):
+                        return IncompleteEvents(_enrich_event_teams(e) for e in events)
                     # Check if all events are final (for past dates, enables 30-day
                     # cache). Empty list counts as "all final" (nothing to update).
                     all_final = len(events) == 0 or all(is_event_final(e) for e in events)
@@ -436,8 +442,7 @@ class SportsDataService:
         """
         days = provider_day_buckets(target_date)
         self._prefill_span_buckets(provider, league, days)
-        seen: set[tuple[str | None, str | None]] = set()
-        events: list[Event] = []
+        buckets: list[list[Event]] = []
         for day in days:
             try:
                 bucket = self._fetch_provider_day(provider, league, day)
@@ -449,14 +454,22 @@ class SportsDataService:
                     league,
                     e,
                 )
-                continue
+                bucket = IncompleteEvents()
+            buckets.append(bucket)
+
+        # A neighbouring bucket can also carry the same fixture. Prefer its
+        # confirmed result to a stale fallback or a partial division response.
+        complete = all(not isinstance(bucket, IncompleteEvents) for bucket in buckets)
+        seen: set[tuple[str | None, str | None]] = set()
+        events: list[Event] = []
+        for bucket in sorted(buckets, key=lambda slate: isinstance(slate, IncompleteEvents)):
             for event in bucket:
                 key = (event.provider, event.id)
                 if key in seen:
                     continue
                 seen.add(key)
                 events.append(event)
-        return events
+        return events if complete else IncompleteEvents(events)
 
     def _prefill_span_buckets(
         self, provider: SportsProvider, league: str, days: list[date]
@@ -501,18 +514,25 @@ class SportsDataService:
             # per-day loop below fetches as before.
             return
         for day in missing:
+            events = buckets.get(day)
+            if not isinstance(events, list) or isinstance(events, IncompleteEvents):
+                continue  # no confirmed answer for this day; retry it individually
             raw_key = self._raw_bucket_key(provider, league, day)
             with self._cache.lock_key(raw_key):
                 if isinstance(self._load_raw_bucket(provider, league, day), _CacheMiss):
-                    self._store_raw_bucket(raw_key, day, buckets.get(day, []))
+                    self._store_raw_bucket(provider, raw_key, day, events)
 
     def _raw_bucket_key(self, provider: SportsProvider, league: str, day: date) -> str:
         return make_cache_key("events_raw", type(provider).__name__, league, day.isoformat())
 
     def _load_raw_bucket(
-        self, provider: SportsProvider, league: str, day: date
+        self, provider: SportsProvider, league: str, day: date, *, allow_stale: bool = False
     ) -> list[Event] | _CacheMiss:
         cached = self._cache.get(self._raw_bucket_key(provider, league, day))
+        if isinstance(cached, dict):
+            if not allow_stale and time.time() >= cached.get("fresh_until", 0):
+                return _CACHE_MISS
+            cached = cached.get("events")
         if not isinstance(cached, list):
             return _CACHE_MISS
         if any(_event_dict_is_stale(e) for e in cached if isinstance(e, dict)):
@@ -523,13 +543,20 @@ class SportsDataService:
             logger.warning("[CACHE_ERROR] Raw bucket deserialization failed: %s", e)
             return _CACHE_MISS
 
-    def _store_raw_bucket(self, raw_key: str, day: date, events: list[Event]) -> None:
+    def _store_raw_bucket(
+        self, provider: SportsProvider, raw_key: str, day: date, events: list[Event]
+    ) -> None:
         all_final = len(events) == 0 or all(is_event_final(e) for e in events)
-        self._cache.set(
-            raw_key,
-            [_copy_cached_event(e) for e in events],
-            get_events_cache_ttl(day, all_events_final=all_final),
-        )
+        ttl = get_events_cache_ttl(day, all_events_final=all_final)
+        snapshot = [_copy_cached_event(e) for e in events]
+        if events and provider.name == "espn":
+            # Keep a populated last-good slate for a day after normal expiry.
+            # A failed read may use it but cannot renew either deadline.
+            self._cache.set(
+                raw_key, {"events": snapshot, "fresh_until": time.time() + ttl}, ttl + 24 * 60 * 60
+            )
+        else:
+            self._cache.set(raw_key, snapshot, ttl)
 
     def _fetch_provider_day(self, provider: SportsProvider, league: str, day: date) -> list[Event]:
         """One provider-day bucket, cached raw (pre-filter, timezone-free).
@@ -557,8 +584,22 @@ class SportsDataService:
             if not isinstance(hit, _CacheMiss):
                 return hit
 
-            events = provider.get_events(league, day)
-            self._store_raw_bucket(raw_key, day, events)
+            try:
+                events = provider.get_events(league, day)
+            except Exception:
+                stale = self._load_raw_bucket(provider, league, day, allow_stale=True)
+                if not isinstance(stale, _CacheMiss):
+                    return IncompleteEvents(stale)
+                raise
+            if isinstance(events, IncompleteEvents):
+                stale = self._load_raw_bucket(provider, league, day, allow_stale=True)
+                if not isinstance(stale, _CacheMiss):
+                    seen = {(e.provider, e.id) for e in events}
+                    recovered = IncompleteEvents(events)
+                    recovered.extend(e for e in stale if (e.provider, e.id) not in seen)
+                    return recovered
+                return events
+            self._store_raw_bucket(provider, raw_key, day, events)
             return events
 
     def get_sample_event(self, league: str) -> Event | None:
@@ -960,8 +1001,12 @@ class SportsDataService:
     def get_team_stats(self, team_id: str, league: str) -> TeamStats | None:
         """Get detailed team statistics."""
         cache_key = make_cache_key("stats", league, team_id)
+        with self._cache.lock_key(cache_key):
+            return self._get_or_fetch_team_stats(team_id, league, cache_key)
 
-        # Check cache (deserialize from dict)
+    def _get_or_fetch_team_stats(
+        self, team_id: str, league: str, cache_key: str
+    ) -> TeamStats | None:
         cached = self._cache.get(cache_key)
         if cached is not None:
             if cached == _NOT_FOUND:
@@ -1025,16 +1070,17 @@ class SportsDataService:
         re-asking them once per team would be the expensive way to learn that.
         """
         cache_key = make_cache_key("rankings", league)
-        cached = self._cache.get(cache_key)
-        if cached is not None:
-            return cached
+        with self._cache.lock_key(cache_key):
+            cached = self._cache.get(cache_key)
+            if cached is not None:
+                return cached
 
-        for provider in self._providers:
-            if provider.supports_league(league):
-                rankings = provider.get_rankings(league)
-                self._cache.set(cache_key, rankings, CACHE_TTL_RANKINGS)
-                return rankings
-        return {}
+            for provider in self._providers:
+                if provider.supports_league(league):
+                    rankings = provider.get_rankings(league)
+                    self._cache.set(cache_key, rankings, CACHE_TTL_RANKINGS)
+                    return rankings
+            return {}
 
     # Cache management
 

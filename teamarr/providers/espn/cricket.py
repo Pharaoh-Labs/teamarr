@@ -4,7 +4,7 @@ import re
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING
 
-from teamarr.core.types import Event, Team
+from teamarr.core.types import Event, IncompleteEvents, Team
 from teamarr.utilities.event_status import is_event_final
 
 if TYPE_CHECKING:
@@ -43,12 +43,13 @@ class CricketSeriesMixin:
             return pair[1]
         return None
 
-    def _cricket_series_payloads(self, league: str, years: set[int]) -> list[dict]:
+    def _cricket_series_payloads(self, league: str, years: set[int]) -> tuple[list[dict], bool]:
         series_id = self._cricket_series_id(league)
         if not series_id:
-            return []
+            return [], False
         default = self._client.get_cricket_season(series_id)
         payloads = [default] if default else []
+        complete = default is not None
         # The default slate is often only one match, but supplies the authoritative
         # next/current season label, even before the new season starts.
         for meta in (default or {}).get("leagues") or []:
@@ -58,13 +59,16 @@ class CricketSeriesMixin:
                     years = years | {int(match[1])}
         for year in sorted(years):
             payload = self._client.get_cricket_season(series_id, year)
-            if payload:
+            if payload is not None:
                 payloads.append(payload)
-        return payloads
+            else:
+                complete = False
+        return payloads, complete
 
     def _cricket_series_events(self, league: str, years: set[int]) -> list[Event]:
         events: dict[str, Event] = {}
-        for payload in self._cricket_series_payloads(league, years):
+        payloads, complete = self._cricket_series_payloads(league, years)
+        for payload in payloads:
             for raw in payload.get("events") or []:
                 # ESPN occasionally includes an empty {} alongside real fixtures.
                 if not raw or not raw.get("id"):
@@ -72,17 +76,16 @@ class CricketSeriesMixin:
                 event = self._parse_event(raw, league)
                 if event:
                     events[event.id] = event
-        return sorted(events.values(), key=lambda e: e.start_time)
+        ordered = sorted(events.values(), key=lambda e: e.start_time)
+        return ordered if complete else IncompleteEvents(ordered)
 
     def _get_cricket_series_events(self, league: str, day: date) -> list[Event]:
         # Whole-season timestamps are UTC, so these are UTC buckets. The service
         # unions neighbours and applies the user's day window, exactly as for
         # every other provider. No ESPN local-date filter can drop an MLC night.
-        return [
-            event
-            for event in self._cricket_series_events(league, {day.year - 1, day.year})
-            if event.start_time.date() == day
-        ]
+        season = self._cricket_series_events(league, {day.year - 1, day.year})
+        events = [event for event in season if event.start_time.date() == day]
+        return IncompleteEvents(events) if isinstance(season, IncompleteEvents) else events
 
     def _get_cricket_series_teams(self, league: str) -> list[Team]:
         series_id = self._cricket_series_id(league)
