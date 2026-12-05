@@ -4,7 +4,7 @@ Read-only queries against the team and league cache.
 """
 
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from teamarr.database import get_db
 
@@ -277,7 +277,7 @@ class TeamLeagueCache:
             row = cursor.fetchone()
             return (row[0], row[1]) if row else None
 
-    def get_cache_stats(self) -> CacheStats:
+    def get_cache_stats(self, max_age_days: int = 7) -> CacheStats:
         """Get cache status and statistics."""
         with self._db() as conn:
             cursor = conn.cursor()
@@ -290,8 +290,8 @@ class TeamLeagueCache:
             if row and row[1]:  # last_full_refresh
                 try:
                     last_refresh = datetime.fromisoformat(str(row[1]).replace("Z", "+00:00"))
-                    days_old = (datetime.now(last_refresh.tzinfo) - last_refresh).days
-                    is_stale = days_old > 7
+                    age = datetime.now(last_refresh.tzinfo) - last_refresh
+                    is_stale = age >= timedelta(days=max_age_days)
                 except (ValueError, TypeError):
                     pass
 

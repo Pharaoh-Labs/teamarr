@@ -96,6 +96,11 @@ class ESPNProvider(
         self._editorial_canary = EditorialDriftCanary()
 
     @property
+    def client(self) -> ESPNClient:
+        """Shared transport for this provider and its background discovery work."""
+        return self._client
+
+    @property
     def name(self) -> str:
         return "espn"
 

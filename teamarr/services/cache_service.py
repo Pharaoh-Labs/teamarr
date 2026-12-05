@@ -131,9 +131,9 @@ class CacheService:
         Returns:
             True if refresh was performed
         """
-        from teamarr.consumers.cache import refresh_cache_if_needed
+        from teamarr.consumers.cache import CacheRefresher
 
-        return refresh_cache_if_needed(max_age_days)
+        return CacheRefresher(self._db_factory or get_db).refresh_if_needed(max_age_days)
 
     def get_leagues(
         self,
