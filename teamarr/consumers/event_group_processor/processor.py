@@ -845,11 +845,6 @@ class EventGroupProcessor(
             # Sort channels: sport → league → time → event_id (fixed order since v59)
             matched_streams = self._sort_matched_streams(matched_streams)
 
-            # Enrich ALL matched events with fresh status from provider
-            # This ensures lifecycle filtering uses current final status
-            matched_streams = self._enrich_matched_events(matched_streams)
-            _mark("enrich")
-
             # Build event lookup BEFORE team filtering (for cleanup of existing channels)
             # Use segment-aware event_id to match channel.event_id storage
             _effective_event_id = _segment_event_id
@@ -864,6 +859,8 @@ class EventGroupProcessor(
             matched_streams, filtered_team_count = self._filter_by_teams(
                 matched_streams, group, conn
             )
+            matched_streams = self._enrich_matched_events(matched_streams, conn)
+            _mark("enrich")
             if self._matched_stream_callback:
                 self._matched_stream_callback(group.id, matched_streams)
             result.filtered_team = filtered_team_count

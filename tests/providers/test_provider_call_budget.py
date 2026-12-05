@@ -193,6 +193,114 @@ class TestEventRefreshFanout:
 
         assert provider.get_event.call_count == len(events)
 
+    def test_revalidation_across_runs_and_kickoff(self, monkeypatch):
+        now = datetime(2026, 7, 8, 20, tzinfo=UTC)
+        monkeypatch.setattr("teamarr.services.sports_data.now_utc", lambda: now)
+        events = {
+            name: replace(
+                _event(name),
+                start_time=now + timedelta(hours=hours),
+                status=EventStatus(state=state),
+            )
+            for name, hours, state in [
+                ("far", 48, "scheduled"),
+                ("near", 1, "scheduled"),
+                ("overdue", -6, "scheduled"),
+                ("live", -1, "live"),
+                ("final", -72, "final"),
+            ]
+        }
+        provider = MagicMock()
+        provider.get_event.side_effect = lambda eid, _: events[eid]
+        service = _service(provider)
+        for event in events.values():
+            service.refresh_event_status(event)
+        provider.get_event.reset_mock()
+        now += timedelta(hours=1)
+        for event in events.values():
+            service.refresh_event_status(event)
+        assert [call.args[0] for call in provider.get_event.call_args_list] == [
+            "near",
+            "overdue",
+            "live",
+        ]
+        # Ordinary summary readers share the policy, including late corrections.
+        now += timedelta(hours=24)
+        events["final"] = replace(events["final"], home_score=3)
+        assert service.get_event("final", "nfl").home_score == 3
+        service.refresh_event_status(events["far"])
+        now = events["far"].start_time - timedelta(minutes=10)
+        service.refresh_event_status(events["far"])
+        now += timedelta(minutes=11)
+        events["far"] = replace(events["far"], status=EventStatus(state="live"))
+        assert service.refresh_event_status(events["far"]).status.state == "live"
+
+
+def test_group_filters_before_fetch_and_keeps_open_segment_fresh(db_factory, monkeypatch):
+    from teamarr.consumers.event_group_processor import EventGroupProcessor
+    from teamarr.consumers.lifecycle import StreamProcessResult
+    from teamarr.consumers.lifecycle.timing import ChannelLifecycleManager
+    from teamarr.consumers.matching.matcher import BatchMatchResult
+    from teamarr.database.groups import create_group, get_group
+    from teamarr.database.settings import update_team_filter_settings
+    from teamarr.services.stream_filter import FilterResult
+
+    now = datetime(2026, 7, 8, 20, tzinfo=UTC)
+    monkeypatch.setattr("teamarr.consumers.event_group_processor.matching.now_user", lambda: now)
+    clock = ChannelLifecycleManager(create_timing="before_event", delete_timing="after_event")
+    proc = EventGroupProcessor(db_factory, service=MagicMock())
+    lifecycle = MagicMock()
+    lifecycle._timing_manager = clock
+    lifecycle._resolve_event_template.return_value = None
+    monkeypatch.setattr(proc, "_get_lifecycle_service", lambda: lifecycle)
+    events = [
+        replace(_event(key), start_time=now + timedelta(hours=hours))
+        for key, hours in [("near", 0), ("far", 24), ("past", -48), ("open", -48), ("team", 0)]
+    ]
+    events[-1] = replace(events[-1], home_team=_team("99", "Excluded", "EXC"))
+    matches = [{"event": e, "stream": {"id": i + 1, "name": e.id}} for i, e in enumerate(events)]
+    monkeypatch.setattr(proc, "_fetch_streams", lambda _: [m["stream"] for m in matches])
+    monkeypatch.setattr(
+        proc,
+        "_filter_streams",
+        lambda streams, _: (
+            streams,
+            FilterResult(total_input=len(streams), passed_count=len(streams)),
+        ),
+    )
+    monkeypatch.setattr(proc, "_match_streams", lambda *a, **kw: BatchMatchResult())
+    monkeypatch.setattr(proc, "_build_matched_stream_list", lambda *a, **kw: matches)
+    monkeypatch.setattr(proc, "_process_channels", lambda *a, **kw: StreamProcessResult())
+    monkeypatch.setattr(proc, "_generate_xmltv", lambda *a: ("", 0, 0, 0, 0))
+    proc._service.refresh_event_status.side_effect = lambda event: event
+    with db_factory() as conn:
+        gid = create_group(conn, name="Window", leagues=["nfl"])
+        update_team_filter_settings(
+            conn,
+            enabled=True,
+            mode="exclude",
+            exclude_teams=[{"provider": "espn", "team_id": "99", "league": "nfl"}],
+        )
+        conn.execute(
+            "INSERT INTO managed_channels(event_id, segment, event_provider, tvg_id, channel_name) "
+            "VALUES ('open-race', 'race', 'espn', 'test', 'open')"
+        )
+        conn.commit()
+        group = get_group(conn, gid)
+        result = proc._process_group_internal(conn, group, now.date())
+        assert not result.errors
+        assert result.filtered_team == 1
+        assert {c.args[0].id for c in proc._service.refresh_event_status.call_args_list} == {
+            "near",
+            "open",
+        }
+        # The next run sees the retired channel; the far event enters its window.
+        conn.execute("UPDATE managed_channels SET deleted_at=CURRENT_TIMESTAMP WHERE tvg_id='test'")
+        now += timedelta(days=1)
+        proc._service.refresh_event_status.reset_mock()
+        assert not proc._process_group_internal(conn, group, now.date()).errors
+        assert [c.args[0].id for c in proc._service.refresh_event_status.call_args_list] == ["far"]
+
 
 class TestScoreboardFanout:
     """get_events: the per-(league, date) seam PR #261 extends.

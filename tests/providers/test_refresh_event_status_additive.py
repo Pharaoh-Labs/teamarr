@@ -241,8 +241,12 @@ class TestRefreshCacheRevalidation:
         service = SportsDataService(providers=[provider])
         service._cache = FakeCache()
         assert service.get_event(original.id, original.league).home_score == 4
+        service._cache.delete(f"event_refresh:{original.league}:{original.id}")
         for _ in range(2):
             assert service.refresh_event_status(original).home_score == 4
+        live = service.refresh_event_status(_make_event("live", home_score=5))
+        assert live.status.state == "live"
+        assert live.home_score == 5
         assert service.get_event(original.id, original.league).home_score == 4
         assert provider.get_event.call_count == 2
 

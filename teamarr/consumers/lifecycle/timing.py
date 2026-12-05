@@ -467,6 +467,22 @@ class ChannelLifecycleManager:
         end = self.get_event_end_time(event)
         return crosses_midnight(start, end)
 
+    def window_exclusion(
+        self,
+        event: Event,
+        duration_override: float | None,
+        segment: str | None,
+        now: datetime,
+    ) -> ExcludedReason | None:
+        """Exclusions determined by the schedule alone, before any status lookup."""
+        end = self._calculate_delete_threshold(event, duration_override, segment)
+        if end is not None and now >= end:
+            return ExcludedReason.EVENT_PAST
+        start = self._calculate_create_threshold(event)
+        if start is not None and now < start:
+            return ExcludedReason.BEFORE_WINDOW
+        return None
+
     def categorize_event_timing(
         self,
         event: Event,
@@ -505,32 +521,10 @@ class ChannelLifecycleManager:
             logger.debug("[EXCLUDED] event=%s: postponed (EVENT_POSTPONED)", event.id)
             return ExcludedReason.EVENT_POSTPONED
 
-        # Calculate lifecycle window thresholds
-        delete_threshold = self._calculate_delete_threshold(event, duration_override, segment)
-        create_threshold = self._calculate_create_threshold(event)
-
-        # Detailed logging for debugging lifecycle timing issues
-        event_end = self.get_event_end_time(event, duration_override, segment)
-        status_state = event.status.state if event.status else "N/A"
-        logger.debug(
-            "[LIFECYCLE] event=%s start=%s end=%s status=%s delete_threshold=%s now=%s",
-            event.id,
-            event.start_time.strftime("%m/%d %H:%M") if event.start_time else "N/A",
-            event_end.strftime("%m/%d %H:%M") if event_end else "N/A",
-            status_state,
-            delete_threshold.strftime("%m/%d %H:%M") if delete_threshold else "N/A",
-            now.strftime("%m/%d %H:%M"),
-        )
-
-        # Check if we're past delete threshold (event lifecycle is over)
-        if delete_threshold and now >= delete_threshold:
-            logger.debug("[EXCLUDED] event=%s: past lifecycle window (EVENT_PAST)", event.id)
-            return ExcludedReason.EVENT_PAST
-
-        # Check if we're before create threshold (too early)
-        if create_threshold and now < create_threshold:
-            logger.debug("[EXCLUDED] event=%s: before lifecycle window (BEFORE_WINDOW)", event.id)
-            return ExcludedReason.BEFORE_WINDOW
+        outside = self.window_exclusion(event, duration_override, segment, now)
+        if outside:
+            logger.debug("[EXCLUDED] event=%s: %s", event.id, outside.value)
+            return outside
 
         # At this point, we're within the lifecycle window (create <= now < delete)
         # Now check if event is final
@@ -542,6 +536,7 @@ class ChannelLifecycleManager:
         # Time-based fallback: if event end + 2hr buffer is in past, treat as final
         # This catches stale cached events that still show old status
         if not final:
+            event_end = self.get_event_end_time(event, duration_override, segment)
             event_end_with_buffer = event_end + timedelta(hours=2)
             if now > event_end_with_buffer:
                 final = True

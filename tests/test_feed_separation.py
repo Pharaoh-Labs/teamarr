@@ -1368,7 +1368,7 @@ class TestCleanupPassEligibility:
             "_build_matched_stream_list",
             lambda *a, **k: [{"stream": streams[0], "event": event}],
         )
-        monkeypatch.setattr(proc, "_enrich_matched_events", lambda ms: ms)
+        monkeypatch.setattr(proc, "_enrich_matched_events", lambda ms, conn: ms)
         reached: list = []
         monkeypatch.setattr(
             proc,
