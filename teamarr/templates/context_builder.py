@@ -9,6 +9,7 @@ from dataclasses import replace
 from datetime import datetime
 
 from teamarr.core import Event, TeamStats
+from teamarr.core.sports import supports_team_stats
 from teamarr.services.sports_data import SportsDataService
 from teamarr.templates.context import (
     GameContext,
@@ -71,6 +72,7 @@ class ContextBuilder:
         last_event: Event | None = None,
         card_segment: str | None = None,
         team_league: str | None = None,
+        include_stats: bool = True,
     ) -> TemplateContext:
         """Build complete template context for an event.
 
@@ -109,7 +111,9 @@ class ContextBuilder:
         )
 
         # Fetch team stats if not provided
-        if team_stats is None:
+        if team_stats is None and include_stats and supports_team_stats(
+            team_id, event.sport, team_league or league, event.provider
+        ):
             team_stats = self._get_team_stats(team_id, team_league or league)
 
         # Build game context for current event
@@ -118,6 +122,7 @@ class ContextBuilder:
             team_id=team_id,
             league=league,
             card_segment=card_segment,
+            include_stats=include_stats,
         )
 
         # Build contexts for next/last games if provided
@@ -127,6 +132,7 @@ class ContextBuilder:
                 event=next_event,
                 team_id=team_id,
                 league=(next_event.league or league) if team_league else league,
+                include_stats=include_stats,
             )
 
         last_game = None
@@ -135,6 +141,7 @@ class ContextBuilder:
                 event=last_event,
                 team_id=team_id,
                 league=(last_event.league or league) if team_league else league,
+                include_stats=include_stats,
             )
 
         return TemplateContext(
@@ -167,7 +174,11 @@ class ContextBuilder:
             team_short_name=team_short_name,
         )
 
-        team_stats = self._get_team_stats(team_id, league)
+        team_stats = None
+        if supports_team_stats(
+            team_id, team_config.sport, league, self._service.get_provider_name(league)
+        ):
+            team_stats = self._get_team_stats(team_id, league)
 
         return TemplateContext(
             game_context=None,
@@ -181,6 +192,7 @@ class ContextBuilder:
         team_id: str,
         league: str,
         card_segment: str | None = None,
+        include_stats: bool = True,
     ) -> GameContext:
         """Build GameContext for a single event."""
         # Days-ahead structured preview (tvnk.15): the service gates this to
@@ -201,7 +213,9 @@ class ContextBuilder:
         opponent = event.away_team if is_home else event.home_team
 
         # Fetch opponent stats
-        opponent_stats = self._get_team_stats(opponent.id, league)
+        opponent_stats = None
+        if include_stats and supports_team_stats(opponent.id, event.sport, league, event.provider):
+            opponent_stats = self._get_team_stats(opponent.id, league)
 
         # Convert odds data to Odds dataclass
         odds = self._build_odds(event.odds_data, is_home) if event.odds_data else None

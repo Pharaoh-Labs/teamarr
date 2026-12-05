@@ -24,6 +24,7 @@ from teamarr.services import SportsDataService
 from teamarr.templates.conditions import get_condition_selector
 from teamarr.templates.context_builder import ContextBuilder
 from teamarr.templates.resolver import TemplateResolver
+from teamarr.templates.stats_usage import needs_team_stats
 from teamarr.utilities.event_status import event_end_time, event_programme_start
 from teamarr.utilities.sports import (
     get_effective_duration,
@@ -104,6 +105,21 @@ def prepend_postponed_label(text: str | None, event: Event, enabled: bool) -> st
     return f"{POSTPONED_LABEL}{text}"
 
 
+def _needs_team_stats(template: EventTemplateConfig) -> bool:
+    return needs_team_stats(
+        (
+            template.title_format,
+            template.subtitle_format,
+            template.description_format,
+            template.channel_name_format,
+            template.program_art_url,
+            template.event_channel_logo_url,
+            *template.xmltv_categories,
+        ),
+        template.conditional_descriptions,
+    )
+
+
 class EventEPGGenerator:
     """Generates EPG programmes for events from data providers."""
 
@@ -156,6 +172,7 @@ class EventEPGGenerator:
                 event=event,
                 team_id=event.home_team.id,
                 league=event.league,
+                include_stats=_needs_team_stats(options.template),
             )
 
             # Generate channel name from template
@@ -218,6 +235,7 @@ class EventEPGGenerator:
             event=event,
             team_id=event.home_team.id,
             league=league,
+            include_stats=_needs_team_stats(options.template),
         )
 
         return self._event_to_programme(event, context, channel_id, options)
@@ -490,6 +508,7 @@ class EventEPGGenerator:
                 team_id=event.home_team.id,
                 league=event.league,
                 card_segment=segment,
+                include_stats=_needs_team_stats(event_template),
             )
             context.feed_team = feed_team
             context.extra_vars = {"exception_keyword": keyword_value}
