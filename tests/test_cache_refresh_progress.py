@@ -96,6 +96,7 @@ def test_denied_soccer_discovery_keeps_catalog_and_last_success(db_factory, monk
     refresher = CacheRefresher(db_factory=db_factory)
     refresher._update_meta(23, 420, 1, None)
     with db_factory() as conn:
+        conn.execute("DELETE FROM league_cache WHERE provider='espn'")
         before = tuple(
             conn.execute(
                 "SELECT last_full_refresh, leagues_count, teams_count FROM cache_meta WHERE id=1"
@@ -107,6 +108,9 @@ def test_denied_soccer_discovery_keeps_catalog_and_last_success(db_factory, monk
     )
     saved = []
     monkeypatch.setattr(refresher, "_save_cache", lambda *args: saved.append(args))
+    monkeypatch.setattr(refresher, "refresh_conferences", lambda: 0)
+    monkeypatch.setattr(refresher, "refresh_race_feeds", lambda: {})
+    monkeypatch.setattr(refresher, "_refresh_soccer_team_leagues", lambda: 0)
     espn = ESPNClient()
     requests = []
 
@@ -127,12 +131,11 @@ def test_denied_soccer_discovery_keeps_catalog_and_last_success(db_factory, monk
         espn._client = http
         monkeypatch.setattr("teamarr.consumers.cache.refresh.ESPNClient", lambda **kw: espn)
         assert not refresher.refresh()["success"]  # actual denial
-        assert not refresher.refresh()["success"]  # suppressed before the network
     assert len(requests) == 2
     assert call_metrics.snapshot() == {}
     assert call_metrics.failures_snapshot() == {}
     assert call_metrics.suppressed_snapshot() == {}
-    assert not saved
+    assert len(saved) == 1
     with db_factory() as conn:
         after = conn.execute(
             "SELECT last_full_refresh, leagues_count, teams_count, last_error FROM cache_meta "

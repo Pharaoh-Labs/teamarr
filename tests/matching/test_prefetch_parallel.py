@@ -18,7 +18,7 @@ import pytest
 
 from teamarr.consumers.matching.constants import MATCH_WINDOW_DAYS
 from teamarr.consumers.matching.matcher import StreamMatcher
-from teamarr.core import Event, Team
+from teamarr.core import Event, IncompleteEvents, Team
 
 DAYS_AHEAD = 3
 LEAGUES = [f"lg{i}" for i in range(12)]
@@ -245,6 +245,25 @@ def test_a_later_group_retries_a_league_whose_fetch_failed():
     retried = [c for c in healthy.calls if c[0] == "lg1"]
     assert retried, "lg1 was never retried — the failure was cached after all"
     assert "lg1" in second._prefetched_events
+
+
+def test_partial_day_is_used_locally_and_retried_by_next_group():
+    day = date(2026, 8, 25)
+
+    class Partial(_FakeService):
+        def get_events(self, league, target_date, cache_only=False):
+            if league == "lg1" and target_date == day:
+                return IncompleteEvents([_event(league, day, 0)])
+            return super().get_events(league, target_date, cache_only)
+
+    shared = {}
+    first = _matcher(Partial(), shared, set(LEAGUES))
+    first._prefetch_events(day)
+    assert _event("lg1", day, 0).id in {e.id for e in first._prefetched_events["lg1"]}
+    assert f"lg1:{day}" not in shared
+    recovered = _FakeService()
+    _matcher(recovered, shared, set(LEAGUES))._prefetch_events(day)
+    assert ("lg1", day, False) in recovered.calls
 
 
 def test_a_failing_tsdb_league_does_not_kill_the_prefetch():

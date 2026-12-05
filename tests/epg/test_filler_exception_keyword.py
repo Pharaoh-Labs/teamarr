@@ -19,7 +19,7 @@ from teamarr.consumers.filler.event_filler import (
     EventFillerOptions,
     EventFillerResult,
 )
-from teamarr.core import Event, EventStatus, Team
+from teamarr.core import Event, EventStatus, Team, TeamStats
 from teamarr.core.filler_types import FillerTemplate
 
 START = datetime(2026, 10, 25, 17, 0, tzinfo=UTC)
@@ -96,6 +96,40 @@ def _generate(exception_keyword: str | None) -> EventFillerResult:
         options=options,
         exception_keyword=exception_keyword,
     )
+
+
+def test_only_active_filler_rows_trigger_team_stats():
+    service = MagicMock()
+    service.get_team_stats.return_value = TeamStats(record="7-1", rank=3)
+    generator = EventFillerGenerator(service)
+    config = _config()
+    config.postgame_rows = [{"condition": "is_ranked", "title": "Ranked game"}]
+    options = EventFillerOptions(epg_start=START - timedelta(hours=2), epg_end=START)
+    assert generator.generate(_event(), "ch", config, options)
+    service.get_team_stats.assert_not_called()
+
+    config.pregame_rows = config.postgame_rows
+    rendered = generator.generate_with_counts(_event(), "ch", config, options)
+    assert {p.title for p in rendered.programmes} == {"Ranked game"}
+    assert service.get_team_stats.call_count == 2
+
+
+def test_event_programme_stats_follow_template_fields():
+    from teamarr.consumers.event_epg import EventEPGGenerator, EventEPGOptions
+
+    service = MagicMock()
+    service.get_event.return_value = _event()
+    service.enrich_event_preview.side_effect = lambda event: event
+    service.get_team_stats.return_value = TeamStats(record="7-1")
+    generator = EventEPGGenerator(service)
+    options = EventEPGOptions()
+    assert generator.generate_for_event("1", "nfl", "ch", options)
+    service.get_team_stats.assert_not_called()
+    options.template.conditional_descriptions = [
+        {"priority": 100, "title": "{away_team_record|upper}"}
+    ]
+    assert generator.generate_for_event("1", "nfl", "ch", options).title == "7-1"
+    assert service.get_team_stats.call_count == 2
 
 
 def test_keyword_resolves_in_every_filler_field():

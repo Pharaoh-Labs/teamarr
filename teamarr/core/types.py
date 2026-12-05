@@ -313,6 +313,10 @@ class Event:
     is_major: bool = False  # ESPN tournament major flag (grand slams)
 
 
+class IncompleteEvents(list[Event]):
+    """Usable events from a failed or partial read. Never cache as a complete slate."""
+
+
 def odds_data_has_lines(odds: dict | None) -> bool:
     """True when parsed odds carry the line fields the odds variables read.
 

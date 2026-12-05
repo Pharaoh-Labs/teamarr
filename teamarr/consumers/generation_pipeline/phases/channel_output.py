@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from teamarr.config.runtime import dry_run
 from teamarr.utilities.xmltv import merge_xmltv_content
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -67,14 +69,84 @@ def stage_xmltv_save(
     logger.info("[GENERATION] EPG written to %s (%s bytes)", output_path, f"{len(merged):,}")
 
 
+def _channel_number(value: Any) -> float | None:
+    """A channel number as Teamarr or Dispatcharr stores it ('1623', 1623.0, '1623.0').
+
+    Kept as a float so a Dispatcharr channel on 1623.1 is not read as 1623.
+    """
+    if value is None or value == "":
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _numbers_to_push(
+    placed: list[dict], remote_numbers: dict[int, Any] | None, this_pass: list[dict]
+) -> list[dict]:
+    """The channels whose number in Dispatcharr is not the number Teamarr placed.
+
+    ``placed`` is every numbered channel in number order; ``remote_numbers`` is
+    Dispatcharr's own number per channel id. The comparison is with what
+    Dispatcharr holds, never with what this pass moved (#1323): in compact mode
+    the processor's own passes renumber the database during group processing,
+    so by the end of the run nothing is left to move while Dispatcharr still
+    has the numbers the channels were created with. A push that failed, a run
+    cancelled before this stage and an install already out of step all look
+    the same from here and are corrected by the next run that reaches it.
+
+    A channel this pass moved is pushed even when Dispatcharr's list does not
+    show it, and when the list could not be read at all only this pass's moves
+    are pushed — both are what happened before the comparison existed.
+    """
+    moved_here = [
+        move for move in this_pass if move.get("dispatcharr_channel_id") and move.get("new_number")
+    ]
+    if remote_numbers is None:
+        return moved_here
+
+    moves = []
+    for ch in placed:
+        remote_id = ch.get("dispatcharr_channel_id")
+        target = _channel_number(ch.get("channel_number"))
+        if not remote_id or not target or remote_id not in remote_numbers:
+            continue
+        if target != int(target):
+            continue  # the allocator places whole numbers only
+        current = _channel_number(remote_numbers[remote_id])
+        if current != target:
+            moves.append(
+                {
+                    "dispatcharr_channel_id": remote_id,
+                    "channel_name": ch.get("channel_name"),
+                    "old_number": current,
+                    "new_number": int(target),
+                }
+            )
+    moves.extend(
+        move for move in moved_here if move["dispatcharr_channel_id"] not in remote_numbers
+    )
+    return moves
+
+
 def reassign_global_channels(
     db_factory: Callable[[], Any],
     dispatcharr_client: Any | None,
     update_progress: Callable,
     external_occupied: set[int] | None = None,
 ) -> bool:
-    """Reassign channel numbers globally by sort priority."""
+    """Reassign channel numbers globally by sort priority.
+
+    This is the one pass that sends numbers to Dispatcharr. It reads the
+    numbers Dispatcharr holds (one read per run) and sends every one that is
+    not the number placed (see ``_numbers_to_push``), so a channel in place
+    costs no write (#1292) and a renumbering made earlier in the run still
+    arrives (#1323).
+    """
     from teamarr.database.channel_numbers import (
+        get_all_channels_sorted,
         reassign_all_channels,
         should_run_channel_reset,
     )
@@ -87,23 +159,35 @@ def reassign_global_channels(
         global_result = reassign_all_channels(
             conn, external_occupied=external_occupied, force_reset=force_reset
         )
-        if global_result["channels_moved"] == 0:
+        if global_result["channels_moved"]:
+            logger.info(
+                "[GENERATION] Global reassignment: %d channels processed, %d moved",
+                global_result["channels_processed"],
+                global_result["channels_moved"],
+            )
+        if not dispatcharr_client:
             return force_reset
-
-        logger.info(
-            "[GENERATION] Global reassignment: %d channels processed, %d moved",
-            global_result["channels_processed"],
-            global_result["channels_moved"],
+        # Read back in number order, the order the allocator placed them in.
+        placed = sorted(
+            (ch for ch in get_all_channels_sorted(conn) if ch.get("dispatcharr_channel_id")),
+            key=lambda ch: (
+                _channel_number(ch.get("channel_number")) is None,
+                _channel_number(ch.get("channel_number")) or 0,
+            ),
         )
 
-    if not dispatcharr_client:
+    try:
+        remote_numbers = dispatcharr_client.channels.fetch_channel_numbers()
+    except Exception as exc:  # noqa: BLE001 - an unreadable Dispatcharr is not fatal here
+        logger.warning("[GENERATION] Could not read channel numbers from Dispatcharr: %s", exc)
+        remote_numbers = None
+    moves = _numbers_to_push(placed, remote_numbers, global_result.get("drift_details", []))
+    if not moves:
         return force_reset
-
-    moves = [
-        move
-        for move in global_result.get("drift_details", [])
-        if move.get("dispatcharr_channel_id") and move.get("new_number")
-    ]
+    if dry_run():
+        # Every PATCH is suppressed in a dry run and would be logged as a failure.
+        logger.info("[DRY_RUN] %d channel number(s) differ from Dispatcharr; not sent", len(moves))
+        return force_reset
 
     def push(move: dict) -> bool:
         try:

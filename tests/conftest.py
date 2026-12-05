@@ -41,7 +41,7 @@ def _reset_provider_rate_limit_waits(monkeypatch):
     monkeypatch.setattr(
         base_client,
         "_espn_forbidden",
-        {host: base_client._ForbiddenCooldown() for host in base_client._espn_forbidden},
+        {host: base_client._ForbiddenCooldown(host) for host in base_client._espn_forbidden},
     )
 
     def _reset():

@@ -1181,6 +1181,9 @@ class EventGroupProcessor(
         # v59: Post-process global reassignment (skipped in sticky modes — see
         # above). Only needed when this group actually changed the channel set;
         # a no-op group leaves numbering exactly as the last pass did.
+        # Database only: nothing here reaches Dispatcharr. The end-of-run pass
+        # sends every number Dispatcharr does not hold (#1323), which is why
+        # the moves made here can be dropped.
         if combined_result.created or combined_result.deleted:
             try:
                 with lifecycle_service._db_factory() as conn:
