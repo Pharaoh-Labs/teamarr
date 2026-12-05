@@ -49,6 +49,26 @@ def _stored(conn, slug):
     return (row[0], row[1]) if row else None
 
 
+def test_denied_roster_survives_while_other_league_is_replaced(db):
+    conn, factory = db
+    refresh = CacheRefresher(factory)
+    team = {
+        "provider": "espn",
+        "league": "bad",
+        "sport": "soccer",
+        "provider_team_id": "1",
+        "team_name": "original",
+    }
+    refresh._save_cache([team], [_league("bad", "Original"), _league("ok", "Old")])
+    refresh._save_cache([], [{**_league("bad", None), "_denied": True}, _league("ok", "New")])
+    assert _stored(conn, "bad")[0] == "Original"
+    assert _stored(conn, "ok")[0] == "New"
+    assert (
+        conn.execute("SELECT team_name FROM team_cache WHERE league='bad'").fetchone()[0]
+        == "original"
+    )
+
+
 def test_a_refresh_that_could_not_fetch_a_name_keeps_the_one_it_had(db):
     conn, db_factory = db
     refresher = CacheRefresher(db_factory=db_factory)
