@@ -10,7 +10,15 @@ from typing import TYPE_CHECKING
 
 from unidecode import unidecode
 
-from teamarr.core import Event, EventStatus, RacingResult, RacingSession, Team, Venue
+from teamarr.core import (
+    Event,
+    EventStatus,
+    IncompleteEvents,
+    RacingResult,
+    RacingSession,
+    Team,
+    Venue,
+)
 from teamarr.database.race_feeds import RosterEntry
 
 if TYPE_CHECKING:
@@ -113,8 +121,8 @@ class TournamentParserMixin:
         """
         date_str = target_date.strftime("%Y%m%d")
         data = self._client.get_scoreboard(league, date_str, sport_league)
-        if not data:
-            return []
+        if data is None or not isinstance(data.get("events"), list):
+            return IncompleteEvents()
 
         events = []
         for event_data in data.get("events", []):

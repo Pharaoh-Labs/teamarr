@@ -159,6 +159,10 @@ ESPN_TEAM_ID_CORRECTIONS: dict[tuple[str, str], str] = {
 }
 
 
+class PartialScoreboard(dict):
+    """The available NCAA divisions; at least one requested group was unavailable."""
+
+
 class ESPNClient(BaseHTTPClient):
     """Low-level ESPN API client.
 
@@ -194,10 +198,10 @@ class ESPNClient(BaseHTTPClient):
         self._cricket_season_lock = threading.Lock()
 
     def _request(
-        self, url: str, params: dict | None = None, *, missing_ok: bool = False
+        self, url: str, params: dict | None = None, *, missing_result: dict | None = None
     ) -> dict | None:
         label = url.split("/sports/")[-1] if "/sports/" in url else url
-        return self._request_json(url, params, label=label, missing_ok=missing_ok)
+        return self._request_json(url, params, label=label, missing_result=missing_result)
 
     def get_sport_league(
         self, league: str, override: tuple[str, str] | None = None
@@ -266,14 +270,14 @@ class ESPNClient(BaseHTTPClient):
         responses = []
         for group in groups:
             response = self._request(url, {**params, "groups": group})
-            if response is None:
+            if response is None or not isinstance(response.get("events"), list):
                 logger.warning("[ESPN] Empty scoreboard response for %s group %s", league, group)
                 continue
             responses.append(response)
 
         if not responses:
             return None
-        if len(responses) == 1:
+        if len(groups) == 1:
             return responses[0]
 
         merged = dict(responses[0])
@@ -288,7 +292,7 @@ class ESPNClient(BaseHTTPClient):
                     seen_event_ids.add(event_id)
                 events.append(event)
         merged["events"] = events
-        return merged
+        return PartialScoreboard(merged) if len(responses) < len(groups) else merged
 
     def get_league_info(
         self,
@@ -432,9 +436,10 @@ class ESPNClient(BaseHTTPClient):
         if hit is not None:
             return hit
         data = self._request(ESPN_CRICKET_PANEL_URL, {"dates": date_str})
-        if data is not None:
+        if data is not None and isinstance(data.get("scores"), list):
             self._cricket_panel_cache.set(date_str, data)
-        return data
+            return data
+        return None
 
     def get_cricket_season(self, series_id: str, season: int | None = None) -> dict | None:
         """Full franchise season, or the default slate's metadata when season is None.
@@ -442,9 +447,9 @@ class ESPNClient(BaseHTTPClient):
         Cricket's date filter silently stays in the default season unless an
         explicit season is supplied. ``season`` alone returns the whole schedule
         and a complete top-level ``teams`` list (#1069). Share that payload across
-        all day/team readers. A short failure cooldown prevents missing seasons
-        (e.g. SA20's 2026 label) being requested once per team per day; it is not
-        treated as a successful empty schedule and is retried after 30 seconds.
+        all day/team readers. A 404 for an explicit year confirms there is no
+        such season (e.g. SA20's 2026 label). A denied or invalid response is
+        unknown and is retried after 30 seconds.
         """
         key = f"{series_id}:{season}"
         with self._cricket_season_lock:
@@ -459,7 +464,7 @@ class ESPNClient(BaseHTTPClient):
                 # asks for calendar years as well as the linked season: SA20
                 # starts in January and is labelled with the next year, so
                 # its current-year request misses on every run (#1294).
-                data = self._request(url, {"season": season}, missing_ok=True)
+                data = self._request(url, {"season": season}, missing_result={"events": []})
             if data is not None and not isinstance(data.get("events"), list):
                 data = None
             self._cricket_season_cache.set(key, {"data": data}, ttl_seconds=300 if data else 30)

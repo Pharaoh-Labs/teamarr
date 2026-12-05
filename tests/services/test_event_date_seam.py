@@ -15,8 +15,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from teamarr.core import Event, EventStatus, RacingSession, Team
-from teamarr.services.sports_data import SportsDataService
+from teamarr.core import Event, EventStatus, IncompleteEvents, RacingSession, Team
+from teamarr.services.sports_data import SportsDataService, _decode_cache_value, _encode_cache_value
 from teamarr.utilities.event_dates import event_intersects, user_day_window
 
 NY = ZoneInfo("America/New_York")
@@ -328,7 +328,48 @@ def test_failing_neighbour_bucket_does_not_lose_the_requested_day():
     service._cache = _FakeCache()
     service.add_provider(_FlakyNeighbour([fight]))
 
-    assert [e.id for e in service.get_events("boxing", date(2026, 8, 22))] == ["sat"]
+    events = service.get_events("boxing", date(2026, 8, 22))
+    assert [e.id for e in events] == ["sat"]
+    assert isinstance(events, IncompleteEvents)
+    assert not _resolved(service)
+
+
+def test_expired_espn_bucket_supplies_last_good_events_until_recovery():
+    class ESPN(_DayBucketedProvider):
+        name = "espn"
+        failed = False
+
+        def get_events(self, league, day):
+            if self.failed:
+                return IncompleteEvents()
+            return super().get_events(league, day)
+
+    day = date(2026, 8, 22)
+    fight = _event("known", datetime(2026, 8, 22, 17, tzinfo=UTC))
+    provider = ESPN([fight])
+    service = SportsDataService(providers=[provider])
+    service._cache = _FakeCache()
+    assert service.get_events("boxing", day) == [fight]
+    # Simulate normal expiry and persistence roundtrip, inside the fallback grace.
+    key = service._raw_bucket_key(provider, "boxing", day)
+    encoded = _encode_cache_value(service._cache.store[key])
+    encoded["fresh_until"] = 0
+    stale = _decode_cache_value(key, encoded)
+    service._cache.store[key] = stale
+    service._cache.delete(next(iter(_resolved(service))))
+
+    provider.failed = True
+    result = service.get_events("boxing", day)
+    assert isinstance(result, IncompleteEvents)
+    assert [e.id for e in result] == ["known"]
+    assert service._cache.store[key] is stale
+    assert not _resolved(service)
+
+    provider.failed = False
+    provider.events = []
+    assert service.get_events("boxing", day) == []
+    assert service._cache.store[key] == []
+    assert list(_resolved(service).values()) == [[]]
 
 
 # ---------------------------------------------------------------------------
