@@ -4,10 +4,14 @@ import time
 from threading import Event
 from types import SimpleNamespace
 
+import httpx
+
 from teamarr.api import cache_refresh_status
 from teamarr.api.cache_refresh import start_cache_refresh
 from teamarr.consumers.cache.refresh import CacheRefresher
+from teamarr.providers.espn.client import ESPNClient
 from teamarr.services.cache_service import RefreshResult
+from teamarr.utilities import call_metrics
 
 
 def test_background_refresh_records_actual_work_progress(monkeypatch):
@@ -85,3 +89,57 @@ def test_background_refresh_updates_shared_status_and_reloads_mappings(monkeypat
         "duration_seconds": 0.1,
     }
     assert reloaded
+
+
+def test_denied_soccer_discovery_keeps_catalog_and_last_success(db_factory, monkeypatch):
+    call_metrics.reset()
+    refresher = CacheRefresher(db_factory=db_factory)
+    refresher._update_meta(23, 420, 1, None)
+    with db_factory() as conn:
+        conn.execute("DELETE FROM league_cache WHERE provider='espn'")
+        before = tuple(
+            conn.execute(
+                "SELECT last_full_refresh, leagues_count, teams_count FROM cache_meta WHERE id=1"
+            ).fetchone()
+        )
+    provider = SimpleNamespace(name="espn", get_supported_leagues=lambda: [])
+    monkeypatch.setattr(
+        "teamarr.consumers.cache.refresh.ProviderRegistry.get_all", lambda: [provider]
+    )
+    saved = []
+    monkeypatch.setattr(refresher, "_save_cache", lambda *args: saved.append(args))
+    monkeypatch.setattr(refresher, "refresh_conferences", lambda: 0)
+    monkeypatch.setattr(refresher, "refresh_race_feeds", lambda: {})
+    monkeypatch.setattr(refresher, "_refresh_soccer_team_leagues", lambda: 0)
+    espn = ESPNClient()
+    requests = []
+
+    def deny(request):
+        requests.append(request)
+        if len(requests) == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "items": [
+                        {"$ref": "http://sports.core.api.espn.com/v2/sports/soccer/leagues/1"}
+                    ]
+                },
+            )
+        return httpx.Response(403)
+
+    with httpx.Client(transport=httpx.MockTransport(deny)) as http:
+        espn._client = http
+        monkeypatch.setattr("teamarr.consumers.cache.refresh.ESPNClient", lambda **kw: espn)
+        assert not refresher.refresh()["success"]  # actual denial
+    assert len(requests) == 2
+    assert call_metrics.snapshot() == {}
+    assert call_metrics.failures_snapshot() == {}
+    assert call_metrics.suppressed_snapshot() == {}
+    assert len(saved) == 1
+    with db_factory() as conn:
+        after = conn.execute(
+            "SELECT last_full_refresh, leagues_count, teams_count, last_error FROM cache_meta "
+            "WHERE id=1"
+        ).fetchone()
+        assert tuple(after[:3]) == before
+        assert "ESPN denied" in after[3]

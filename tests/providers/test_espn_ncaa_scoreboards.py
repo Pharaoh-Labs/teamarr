@@ -8,7 +8,7 @@ import pytest
 from teamarr.consumers.matching.classifier import classify_stream
 from teamarr.consumers.matching.team_matcher import MatchContext, TeamMatcher
 from teamarr.core import Event, Team
-from teamarr.providers.espn.client import COLLEGE_SCOREBOARD_GROUPS, ESPNClient
+from teamarr.providers.espn.client import COLLEGE_SCOREBOARD_GROUPS, ESPNClient, PartialScoreboard
 
 
 def _client_with_responses(monkeypatch, responses):
@@ -75,7 +75,7 @@ def test_ncaa_scoreboard_deduplicates_events_from_overlapping_groups(monkeypatch
     assert [event["id"] for event in result["events"]] == ["shared", "fcs", "d2"]
 
 
-def test_ncaa_scoreboard_keeps_successful_group_when_another_is_empty(monkeypatch):
+def test_ncaa_scoreboard_keeps_successful_group_when_another_fails(monkeypatch):
     client, _ = _client_with_responses(
         monkeypatch,
         {"90": {"events": [{"id": "fcs"}]}, "35": None},
@@ -84,6 +84,7 @@ def test_ncaa_scoreboard_keeps_successful_group_when_another_is_empty(monkeypatc
     result = client.get_scoreboard("college-football", "20260827", ("football", "college-football"))
 
     assert result == {"events": [{"id": "fcs"}]}
+    assert isinstance(result, PartialScoreboard)
 
 
 def test_ncaa_scoreboard_returns_none_when_every_group_is_empty(monkeypatch):

@@ -36,6 +36,7 @@ _thread_state = threading.local()
 _calls: Counter[str] = Counter()
 _rate_limits: Counter[str] = Counter()
 _failures: Counter[str] = Counter()
+_suppressed: Counter[str] = Counter()
 
 
 def _endpoint_label(value: str) -> str:
@@ -116,12 +117,25 @@ def record_failure(provider: str, endpoint: str, reason: str) -> None:
         _failures[f"{provider}:{label}:{reason}"] += 1
 
 
+def record_suppressed(provider: str, endpoint: str) -> None:
+    """Count a skipped request separately from actual HTTP outcomes."""
+    if not _is_excluded():
+        with _lock:
+            _suppressed[f"{provider}:{_endpoint_label(endpoint)}"] += 1
+
+
+def suppressed_snapshot() -> dict[str, int]:
+    with _lock:
+        return dict(_suppressed.most_common())
+
+
 def reset() -> None:
     """Clear all counts. Call at the start of each generation run."""
     with _lock:
         _calls.clear()
         _rate_limits.clear()
         _failures.clear()
+        _suppressed.clear()
 
 
 def snapshot() -> dict[str, int]:

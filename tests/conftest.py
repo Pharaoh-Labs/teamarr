@@ -29,7 +29,7 @@ def _reset_shared_identity_index():
 
 
 @pytest.fixture(autouse=True)
-def _reset_provider_rate_limit_waits():
+def _reset_provider_rate_limit_waits(monkeypatch):
     """A provider's rate-limit deadline is process-wide (#1277).
 
     A test that answers 429 under a patched sleep leaves a deadline in the
@@ -37,6 +37,12 @@ def _reset_provider_rate_limit_waits():
     really wait for it.
     """
     from teamarr.providers import base_client
+
+    monkeypatch.setattr(
+        base_client,
+        "_espn_forbidden",
+        {host: base_client._ForbiddenCooldown(host) for host in base_client._espn_forbidden},
+    )
 
     def _reset():
         for cooldown in list(base_client._cooldowns.values()):

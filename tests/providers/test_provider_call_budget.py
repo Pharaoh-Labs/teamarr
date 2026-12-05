@@ -12,10 +12,16 @@ The pins are exact (== not <=): a legitimate change to fetch behavior should
 consciously update the expected count, not slide past a loose bound.
 """
 
-from datetime import UTC, date, datetime
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
+from threading import Barrier
+from time import sleep
 from unittest.mock import MagicMock
 
-from teamarr.core.types import Event, EventStatus, Team
+import pytest
+
+from teamarr.core.types import Event, EventStatus, Team, TeamStats, TemplateConfig
 from teamarr.services.sports_data import SportsDataService
 from tests.fakes import FakeCache
 
@@ -54,6 +60,101 @@ def _service(provider: MagicMock) -> SportsDataService:
     service = SportsDataService(providers=[provider])
     service._cache = FakeCache()
     return service
+
+
+@pytest.mark.parametrize(
+    ("sport", "league", "team_id"),
+    [
+        ("football", "nfl", ""),
+        ("football", "nfl", "player_1"),
+        ("football", "nfl", "event_1"),
+        ("football", "nfl", "tournament_1"),
+        ("hockey", "olympics-mens-ice-hockey", "1"),
+        ("mma", "ufc", "1"),
+        ("boxing", "boxing", "1"),
+        ("racing", "f1", "1"),
+        ("tennis", "atp", "1"),
+        ("golf", "pga", "1"),
+        ("cricket", "odi", "1"),
+    ],
+)
+def test_no_team_stats_for_unsupported_competitors(monkeypatch, sport, league, team_id):
+    from teamarr.providers.espn.provider import ESPNProvider
+    from teamarr.templates.context_builder import ContextBuilder
+
+    provider = ESPNProvider(client=MagicMock())
+    monkeypatch.setattr(provider, "_get_sport_league_from_db", lambda lg: (sport, lg))
+    assert provider.get_team_stats(team_id, league) is None
+    provider._client.get_team.assert_not_called()
+
+    base = _event("1")
+    event = replace(
+        base,
+        league=league,
+        sport=sport,
+        home_team=replace(base.home_team, id=team_id),
+        away_team=replace(base.away_team, id=team_id),
+    )
+    service = MagicMock()
+    service.enrich_event_preview.return_value = event
+    ContextBuilder(service).build_for_event(event, team_id, league)
+    service.get_team_stats.assert_not_called()
+
+
+def test_stats_misses_coalesce_by_team_and_rankings_by_league():
+    provider = MagicMock()
+    service = SportsDataService(providers=[provider])
+    # Exercise the real per-key locks without touching persistent cache entries.
+    cache = FakeCache()
+    cache.lock_key = service._cache.lock_key
+    service._cache = cache
+    gate = Barrier(8)
+
+    def stats(team_id, league):
+        sleep(0.02)  # overlap provider reads if single-flight regresses
+        return TeamStats(record="7-1")
+
+    def rankings(league):
+        sleep(0.02)
+        return {"A": 4, "B": 7}
+
+    provider.get_team_stats.side_effect = stats
+    provider.get_rankings.side_effect = rankings
+    league = "test-stats-fanout"
+
+    def read(team_id):
+        gate.wait(timeout=5)
+        return service.get_team_stats(team_id, league).rank
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        assert list(pool.map(read, ["A", "B"] * 4)) == [4, 7] * 4
+    assert provider.get_team_stats.call_count == 2
+    provider.get_rankings.assert_called_once_with(league)
+
+
+def test_team_programme_builds_only_visible_context_but_keeps_full_schedule(monkeypatch):
+    from teamarr.consumers.team_epg import TeamEPGGenerator, TeamEPGOptions
+
+    now = _event("now").start_time
+    monkeypatch.setattr("teamarr.consumers.team_epg.now_user", lambda: now)
+    games = [
+        replace(_event(str(days)), start_time=now + timedelta(days=days))
+        for days in (-4, -2, 0, 4, 8)
+    ]
+    service = MagicMock()
+    service.get_team_schedule.return_value = games
+    generator = TeamEPGGenerator(service)
+    build = MagicMock()
+    monkeypatch.setattr(generator._context_builder, "build_for_event", build)
+    monkeypatch.setattr(generator, "_event_to_programme", MagicMock(return_value=None))
+    filler = MagicMock(return_value=[])
+    monkeypatch.setattr(generator, "_generate_fillers", filler)
+    options = TeamEPGOptions(output_days_ahead=1, template=TemplateConfig("", "", ""))
+    generator.generate("1", "nfl", "ch", "Team A", options=options)
+    assert build.call_count == 1
+    context = build.call_args.kwargs
+    assert (context["last_event"], context["event"], context["next_event"]) == tuple(games[1:4])
+    assert filler.call_args.kwargs["events"] == games
 
 
 class TestEventRefreshFanout:
