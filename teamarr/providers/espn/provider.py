@@ -602,8 +602,10 @@ class ESPNProvider(
         # Skipped for leagues without a teams endpoint and for synthetic
         # player_* ids (tennis) — /teams/{id}/schedule 400s on both (#282);
         # scoreboard scanning below is the only source for those.
+        complete = True
         if league not in self.LEAGUES_WITHOUT_TEAMS and not team_id.startswith("player_"):
             past_events = self._get_past_games_from_schedule(team_id, league, sport_league)
+            complete = not isinstance(past_events, IncompleteEvents)
             for event in past_events:
                 if event.id not in seen_ids:
                     seen_ids.add(event.id)
@@ -617,6 +619,8 @@ class ESPNProvider(
                 events.append(event)
 
         events.sort(key=lambda e: e.start_time)
+        if not complete or isinstance(future_events, IncompleteEvents):
+            return IncompleteEvents(events)
         return events
 
     def _get_past_games_from_schedule(
@@ -636,8 +640,8 @@ class ESPNProvider(
         date-only comparison with local date.today() would incorrectly exclude it.
         """
         data = self._client.get_team_schedule(league, team_id, sport_league)
-        if not data:
-            return []
+        if not data or not isinstance(data.get("events"), list):
+            return IncompleteEvents()
 
         events = []
         now_utc = datetime.now(UTC)
@@ -693,6 +697,7 @@ class ESPNProvider(
         """
         events = []
         today = date.today()
+        complete = True
 
         for day_offset in range(days_ahead):
             target_date = today + timedelta(days=day_offset)
@@ -700,7 +705,10 @@ class ESPNProvider(
             if self._cached_events_fn is not None:
                 # Shared, cached league-wide events; league name is captured
                 # inside the underlying get_events → no separate capture needed.
-                for event in self._cached_events_fn(league, target_date):
+                bucket = self._cached_events_fn(league, target_date)
+                if isinstance(bucket, IncompleteEvents):
+                    complete = False
+                for event in bucket:
                     if self._event_has_team(team_id, event):
                         events.append(event)
                 continue
@@ -709,8 +717,11 @@ class ESPNProvider(
             data = self._client.get_scoreboard(
                 league, date_str, sport_league, self._scoreboard_groups(league)
             )
-            if not data:
+            if not data or not isinstance(data.get("events"), list):
+                complete = False
                 continue
+            if isinstance(data, PartialScoreboard):
+                complete = False
 
             # Capture league name on first successful response
             if day_offset == 0:
@@ -722,7 +733,7 @@ class ESPNProvider(
                     if event:
                         events.append(event)
 
-        return events
+        return events if complete else IncompleteEvents(events)
 
     def _team_in_event(self, team_id: str, event_data: dict) -> bool:
         """Check if a team is playing in this event (raw scoreboard dict)."""

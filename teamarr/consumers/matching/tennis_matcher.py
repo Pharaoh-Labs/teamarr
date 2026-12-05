@@ -37,6 +37,7 @@ from zoneinfo import ZoneInfo
 from rapidfuzz import fuzz
 
 from teamarr.consumers.matching.classifier import ClassifiedStream, StreamCategory
+from teamarr.consumers.matching.constants import in_match_window
 from teamarr.consumers.matching.result import (
     FailedReason,
     FilteredReason,
@@ -358,6 +359,7 @@ class TennisMatcher:
         service: SportsDataService,
         cache: StreamMatchCache,
         majors_only: bool = False,
+        days_ahead: int = 3,
     ):
         self._service = service
         self._cache = cache
@@ -365,6 +367,7 @@ class TennisMatcher:
         # major=true; with the flag on, smaller tournaments never enter the
         # candidate pool, so their channels are never created.
         self._majors_only = majors_only
+        self._days_ahead = days_ahead
         # (leagues, local date) -> day pool, for names_tournament (#689); one
         # matcher instance lives for one generation run, so no expiry needed.
         self._pool_cache: dict[tuple[tuple[str, ...], date], list[Event]] = {}
@@ -401,6 +404,14 @@ class TennisMatcher:
 
         match_date = classified.normalized.extracted_date or target_date
 
+        if not in_match_window(match_date, target_date, self._days_ahead):
+            return MatchOutcome.failed(
+                FailedReason.NO_TENNIS_MATCH,
+                stream_name=classified.normalized.original,
+                stream_id=stream_id,
+                detail=f"{match_date} is outside the match window",
+            )
+
         ctx = TennisMatchContext(
             stream_name=classified.normalized.original,
             stream_id=stream_id,
@@ -420,7 +431,7 @@ class TennisMatcher:
             )
             return cache_result
 
-        events = self._events_for_local_date(league, match_date, user_tz)
+        events = self._events_for_local_date(league, match_date, user_tz, target_date)
         result = self._match_to_event(ctx, events, league) if events else None
 
         # Widened-date fallback: providers frequently stamp streams with the
@@ -429,7 +440,7 @@ class TennisMatcher:
         # so searching a few days back is safe when the top hit is UNIQUE —
         # ambiguity (e.g. round-robin finals rematch) stays unmatched.
         if result is None or not result.is_matched:
-            widened = self._events_for_date_window(league, match_date, user_tz)
+            widened = self._events_for_date_window(league, match_date, user_tz, target_date)
             fallback = self._match_to_event(ctx, widened, league, require_unique=True)
             if fallback.is_matched:
                 result = fallback
@@ -491,7 +502,7 @@ class TennisMatcher:
 
         pool: list[Event] = []
         for league in leagues:
-            pool.extend(self._events_for_local_date(league, match_date, user_tz))
+            pool.extend(self._events_for_local_date(league, match_date, user_tz, target_date))
 
         # Tournament guard (#316): "Wimbledon ... No 1 Court" must not join
         # Court 1 at other tournaments running the same day.
@@ -563,6 +574,7 @@ class TennisMatcher:
         stream_id: int,
         user_tz: ZoneInfo,
         duration_hours: float = 3.0,
+        target_date: date | None = None,
     ) -> list[MatchOutcome]:
         """Match an EPG programme (mf7.9, #642) — tournament + (pair or court).
 
@@ -597,7 +609,7 @@ class TennisMatcher:
 
         pool: list[Event] = []
         for league in leagues:
-            pool.extend(self._events_for_local_date(league, prog_date, user_tz))
+            pool.extend(self._events_for_local_date(league, prog_date, user_tz, target_date))
         if not pool:
             return unknown(f"No tennis matches on {prog_date}")
 
@@ -677,7 +689,12 @@ class TennisMatcher:
         return outcomes
 
     def names_tournament(
-        self, text: str, leagues: list[str], at: datetime, user_tz: ZoneInfo
+        self,
+        text: str,
+        leagues: list[str],
+        at: datetime,
+        user_tz: ZoneInfo,
+        target_date: date | None = None,
     ) -> bool:
         """Does ``text`` name a tournament in the pool for ``at``'s local date? (#689)
 
@@ -692,7 +709,7 @@ class TennisMatcher:
         if pool is None:
             pool = []
             for league in leagues:
-                pool.extend(self._events_for_local_date(league, local_date, user_tz))
+                pool.extend(self._events_for_local_date(league, local_date, user_tz, target_date))
             self._pool_cache[key] = pool
         return bool(_named_tournaments(normalize_text(text), pool))
 
@@ -701,7 +718,11 @@ class TennisMatcher:
     # =========================================================================
 
     def _events_for_local_date(
-        self, league: str, match_date: date, user_tz: ZoneInfo
+        self,
+        league: str,
+        match_date: date,
+        user_tz: ZoneInfo,
+        target_date: date | None = None,
     ) -> list[Event]:
         """Get tennis matches whose start falls on match_date in the user's tz.
 
@@ -711,9 +732,14 @@ class TennisMatcher:
         re-slice in the user's timezone. Per-(league, date) results are cached
         by the service layer, so the extra fetches are cheap.
         """
+        target_date = target_date or match_date
+        if not in_match_window(match_date, target_date, self._days_ahead):
+            return []
         events: list[Event] = []
         for offset in (-1, 0, 1):
-            events.extend(self._service.get_events(league, match_date + timedelta(days=offset)))
+            day = match_date + timedelta(days=offset)
+            if in_match_window(day, target_date, self._days_ahead):
+                events.extend(self._service.get_events(league, day))
         events = self._apply_majors_filter(events)
         return [e for e in events if e.start_time.astimezone(user_tz).date() == match_date]
 
@@ -721,12 +747,14 @@ class TennisMatcher:
     _FALLBACK_LOOKBACK_DAYS = 4
 
     def _events_for_date_window(
-        self, league: str, match_date: date, user_tz: ZoneInfo
+        self, league: str, match_date: date, user_tz: ZoneInfo, target_date: date
     ) -> list[Event]:
         """Matches within [match_date - lookback, match_date + 1] (user tz)."""
         events: list[Event] = []
         for offset in range(-self._FALLBACK_LOOKBACK_DAYS - 1, 2):
-            events.extend(self._service.get_events(league, match_date + timedelta(days=offset)))
+            day = match_date + timedelta(days=offset)
+            if in_match_window(day, target_date, self._days_ahead):
+                events.extend(self._service.get_events(league, day))
         window_start = match_date - timedelta(days=self._FALLBACK_LOOKBACK_DAYS)
         window_end = match_date + timedelta(days=1)
         events = self._apply_majors_filter(events)

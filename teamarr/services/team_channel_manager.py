@@ -451,13 +451,18 @@ class TeamChannelManager:
         if not provider_team_id or not leagues:
             return None, "Team has no provider id or leagues"
         days = self._schedule_days_ahead(conn)
+        from teamarr.core import IncompleteEvents
+
         events: list[Any] = []
+        complete = True
         for league in sorted(leagues):
             try:
-                events.extend(
-                    self._sports_service.get_team_schedule(str(provider_team_id), league, days)
-                    or []
+                schedule = self._sports_service.get_team_schedule(
+                    str(provider_team_id), league, days
                 )
+                if isinstance(schedule, IncompleteEvents):
+                    complete = False
+                events.extend(schedule or [])
             except Exception as exc:  # noqa: BLE001 - provider blip, keep state
                 logger.debug(
                     "[TEAM_CHANNEL] Schedule for %s/%s unavailable: %s",
@@ -491,9 +496,15 @@ class TeamChannelManager:
                 return True, "A matched stream is attached"
         except Exception:  # noqa: BLE001 - tests use a bare schema
             pass
+        if (
+            lifecycle == "in_season"
+            and upcoming is not None
+            and upcoming <= now + timedelta(days=days)
+        ):
+            return True, f"In season: next game {to_db_utc(upcoming)} UTC"
+        if not complete:
+            return None, "Schedule incomplete; keeping channel state"
         if lifecycle == "in_season":
-            if upcoming is not None and upcoming <= now + timedelta(days=days):
-                return True, f"In season: next game {to_db_utc(upcoming)} UTC"
             if upcoming is not None:
                 return False, (
                     f"Off-season: no game in the next {days} days; next {to_db_utc(upcoming)} UTC"
