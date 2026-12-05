@@ -47,8 +47,8 @@ ESPN_USER_AGENT = "curl/8.7.1"
 # MBB, 121 WBB, 117 CFB); limit=100 truncates to 100; 200-500 return the whole
 # slate; and any limit ABOVE 500 — 1000 included — makes ESPN silently return
 # exactly 25 events. That single parameter cut Week 1 FBS coverage from 68
-# games to 17. `_SCOREBOARD_CAP_CANARY` warns if that shape ever comes back.
-_SCOREBOARD_CAP_CANARY = 25
+# games to 17. A slate of exactly 25 is not a sign of that cap on its own: real
+# slates land on 25 (#1330), so nothing warns on the count.
 
 COLLEGE_SCOREBOARD_GROUPS: dict[str, tuple[str, ...]] = {
     "college-football": ("90", "35"),  # Division I; Division II/III
@@ -269,18 +269,6 @@ class ESPNClient(BaseHTTPClient):
             if response is None:
                 logger.warning("[ESPN] Empty scoreboard response for %s group %s", league, group)
                 continue
-            if len(response.get("events", [])) == _SCOREBOARD_CAP_CANARY:
-                # A real slate is never exactly 25; this is the shape ESPN
-                # returns when it decides to cap a request (see the note on
-                # COLLEGE_SCOREBOARD_GROUPS). Surface it rather than silently
-                # matching against a fifth of the schedule.
-                logger.warning(
-                    "[ESPN] %s group %s returned exactly %d events — ESPN may be capping "
-                    "this request; coverage is probably incomplete",
-                    league,
-                    group,
-                    _SCOREBOARD_CAP_CANARY,
-                )
             responses.append(response)
 
         if not responses:
