@@ -1832,7 +1832,14 @@ CREATE TABLE IF NOT EXISTS cache_meta (
 
     -- Status
     refresh_in_progress BOOLEAN DEFAULT 0,
-    last_error TEXT
+    last_error TEXT,
+
+    -- Refresh bookkeeping (#1329). Keep new columns at the END: get_cache_stats
+    -- reads this row by position, and reconciliation appends on upgrade.
+    -- last_refresh_attempt: when any refresh last finished, complete or not.
+    -- last_refresh_version: the app version that made the last complete one.
+    last_refresh_attempt TIMESTAMP,
+    last_refresh_version TEXT
 );
 
 INSERT OR IGNORE INTO cache_meta (id) VALUES (1);

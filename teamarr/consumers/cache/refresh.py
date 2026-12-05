@@ -10,8 +10,10 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextvars import copy_context
+from datetime import UTC, datetime, timedelta
 from threading import Event
 
+from teamarr.config import VERSION
 from teamarr.core import SportsProvider
 from teamarr.database import get_db
 from teamarr.database.team_cache import (
@@ -68,6 +70,9 @@ class CacheRefresher:
     ESPN_WORKERS = min(8, MAX_WORKERS)
     # Update progress every N leagues
     PROGRESS_UPDATE_INTERVAL = 5
+    # Hours before startup or the scheduled tick retries a refresh that failed
+    # or saved only part (see needs_refresh). A manual refresh is never held.
+    FAILED_REFRESH_RETRY_HOURS = 6
 
     def __init__(self, db_factory: Callable = get_db) -> None:
         self._db = db_factory
@@ -164,14 +169,25 @@ class CacheRefresher:
             provider_leagues: list[tuple[SportsProvider, list[str]]] = []
             partial = False
             for provider in providers:
+                discovery_failed = False
                 with watch_espn_denials() as directory_denied:
                     try:
                         slugs = self._get_supported_leagues(provider, progress_callback=report)
-                    except Exception:
-                        if not directory_denied.is_set():
-                            raise
+                    except Exception as e:  # noqa: BLE001 - one directory must not cost the rest
+                        # A refused read and any other incomplete directory
+                        # (one slug of ~220 timing out) are handled alike: the
+                        # refresh goes on over the leagues already known and is
+                        # reported as partial, never abandoned for every
+                        # provider (#1329).
+                        logger.warning(
+                            "[CACHE_REFRESH] %s league discovery incomplete, "
+                            "using known leagues: %s",
+                            provider.name,
+                            e,
+                        )
+                        discovery_failed = True
                         slugs = list(provider.get_supported_leagues())
-                if directory_denied.is_set():
+                if directory_denied.is_set() or discovery_failed:
                     partial = True
                     # A missing discovery ref doesn't identify which league was
                     # lost. Visit previously known leagues as well as new ones.
@@ -234,7 +250,10 @@ class CacheRefresher:
             # Update metadata
             duration = time.time() - start_time
             if partial:
-                raise RuntimeError("ESPN denied reads; saved complete leagues and kept prior rows")
+                raise RuntimeError(
+                    "Provider reads were denied or incomplete; "
+                    "saved complete leagues and kept prior rows"
+                )
             self._update_meta(len(all_leagues), len(all_teams), duration, None)
             self._set_refresh_in_progress(False)
 
@@ -471,8 +490,43 @@ class CacheRefresher:
         return False
 
     def needs_refresh(self, max_age_days: int) -> bool:
+        """Whether startup or the scheduled tick should refresh now (#1329).
+
+        Wanted when the cache is empty, at least ``max_age_days`` old, or was
+        last completed by another app version: a release can add leagues, and
+        their teams used to arrive with the restart. A refresh that failed or
+        saved only part (a provider refused reads) does not advance
+        ``last_full_refresh``, so without a hold the hourly tick would repeat
+        the whole refresh every run for as long as the provider keeps
+        refusing. The hold never applies to an empty cache, and a manual
+        refresh does not come through here.
+        """
         cache = TeamLeagueCache(self._db)
-        return cache.get_cache_stats(max_age_days).is_stale or cache.is_cache_empty()
+        if cache.is_cache_empty():
+            return True
+        with self._db() as conn:
+            row = conn.execute(
+                "SELECT last_error, last_refresh_attempt, last_refresh_version "
+                "FROM cache_meta WHERE id = 1"
+            ).fetchone()
+        last_error, attempt, version = (row[0], row[1], row[2]) if row else (None, None, None)
+        if not (cache.get_cache_stats(max_age_days).is_stale or version != VERSION):
+            return False
+        if last_error and attempt:
+            try:
+                attempted = datetime.fromisoformat(str(attempt).replace("Z", "+00:00"))
+                if attempted.tzinfo is None:
+                    attempted = attempted.replace(tzinfo=UTC)
+                if datetime.now(UTC) - attempted < timedelta(hours=self.FAILED_REFRESH_RETRY_HOURS):
+                    logger.debug(
+                        "[CACHE_REFRESH] Last refresh was incomplete; next automatic try "
+                        "is %dh after it",
+                        self.FAILED_REFRESH_RETRY_HOURS,
+                    )
+                    return False
+            except (ValueError, TypeError):
+                pass
+        return True
 
     def refresh_league(self, league_code: str) -> dict:
         """Scoped team-cache refresh for a single league.
@@ -1130,10 +1184,13 @@ class CacheRefresher:
             cursor = conn.cursor()
             if error:
                 # Retain the last successful snapshot's counts and freshness.
+                # The attempt time is what holds the next automatic try back
+                # (needs_refresh); the version stays that of the last complete
+                # refresh, so an upgrade is still owed one.
                 cursor.execute(
-                    "UPDATE cache_meta SET refresh_duration_seconds = ?, last_error = ? "
-                    "WHERE id = 1",
-                    (duration, error),
+                    "UPDATE cache_meta SET refresh_duration_seconds = ?, last_error = ?, "
+                    "last_refresh_attempt = ? WHERE id = 1",
+                    (duration, error, now),
                 )
                 return
             cursor.execute(
@@ -1143,10 +1200,12 @@ class CacheRefresher:
                     leagues_count = ?,
                     teams_count = ?,
                     refresh_duration_seconds = ?,
-                    last_error = ?
+                    last_error = ?,
+                    last_refresh_attempt = ?,
+                    last_refresh_version = ?
                 WHERE id = 1
                 """,
-                (now, leagues_count, teams_count, duration, error),
+                (now, leagues_count, teams_count, duration, error, now, VERSION),
             )
 
     def _set_refresh_in_progress(self, in_progress: bool) -> None:
