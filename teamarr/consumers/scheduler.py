@@ -602,10 +602,8 @@ class CronScheduler:
     def _task_refresh_cache(self) -> dict:
         """Refresh team/league cache if stale (daily).
 
-        Cache is also refreshed unconditionally on every startup and
-        can be triggered manually via the UI. This scheduled check
-        catches staleness for long-running instances that haven't
-        restarted in over a day.
+        Startup uses the same freshness check. A manual UI refresh runs
+        regardless of the age of the team/league cache.
 
         Returns:
             Dict with refresh status

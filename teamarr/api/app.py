@@ -310,8 +310,7 @@ def _run_startup_tasks():
         logger.info("[STARTUP] Teamarr ready")
 
         if not skip_cache:
-            logger.info("[STARTUP] Refreshing team/league cache in background...")
-            start_cache_refresh(get_db)
+            start_cache_refresh(get_db, if_needed=True)
 
     except Exception as e:
         logger.exception("[STARTUP] Failed: %s", e)
