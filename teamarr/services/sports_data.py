@@ -696,11 +696,9 @@ class SportsDataService:
 
             for provider in self._providers:
                 if provider.supports_league(league):
-                    try:
-                        events = provider.get_team_schedule(team_id, league, days_ahead)
-                    except Exception:
-                        self._cache.set(cache_key, _NOT_FOUND, CACHE_TTL_NEGATIVE)
-                        raise
+                    events = provider.get_team_schedule(team_id, league, days_ahead)
+                    if isinstance(events, IncompleteEvents):
+                        return IncompleteEvents(_enrich_event_teams(e) for e in events)
                     if events:
                         self._cache.set(
                             cache_key, [_copy_cached_event(e) for e in events], CACHE_TTL_SCHEDULE

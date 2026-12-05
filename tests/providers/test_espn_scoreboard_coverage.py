@@ -69,3 +69,24 @@ def test_division_denial_does_not_cache_partial_day(monkeypatch):
     denied = False
     assert service.get_events("college-football", day) == []
     assert len(service._cache.data) == 4
+
+
+@pytest.mark.parametrize("failed_endpoint", ["get_team_schedule", "get_scoreboard"])
+def test_team_schedule_retries_incomplete_reads(monkeypatch, failed_endpoint):
+    client = ESPNClient()
+    provider = ESPNProvider(client=client)
+    monkeypatch.setattr(provider, "_get_sport_league_from_db", lambda _: ("hockey", "nhl"))
+    monkeypatch.setattr(provider, "supports_league", lambda _: True)
+    monkeypatch.setattr(provider, "_get_sport", lambda _: "hockey")
+    for endpoint in ("get_team_schedule", "get_scoreboard"):
+        monkeypatch.setattr(client, endpoint, Mock(return_value={"events": []}))
+    failed = getattr(client, failed_endpoint)
+    failed.return_value = None
+    service = SportsDataService(providers=[provider])
+    service._cache = FakeCache()
+    assert isinstance(service.get_team_schedule("1", "nhl", 1), IncompleteEvents)
+    assert not any(key.startswith("schedule:") for key in service._cache.data)
+    failed.return_value = {"events": []}
+    result = service.get_team_schedule("1", "nhl", 1)
+    assert result == [] and not isinstance(result, IncompleteEvents)
+    assert any(key.startswith("schedule:") for key in service._cache.data)

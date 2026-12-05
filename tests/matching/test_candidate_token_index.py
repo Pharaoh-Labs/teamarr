@@ -314,35 +314,31 @@ class TestMissingSplitSquadCandidates:
     """Team schedules can contain a fixture absent from the league scoreboard."""
 
     @staticmethod
-    def _fixtures(provider="mlbstats"):
-        toronto = _team("Toronto Blue Jays", "Blue Jays", "TOR")
-        baltimore = _team("Baltimore Orioles", "Orioles", "BAL")
-        fixtures = (
-            _event(baltimore, toronto, "401879650"),
-            _event(toronto, baltimore, "401886441"),
+    def _fixtures():
+        toronto = _team("Toronto Maple Leafs", "Maple Leafs", "TOR", "nhl", "hockey")
+        ottawa = _team("Ottawa Senators", "Senators", "OTT", "nhl", "hockey")
+        return (
+            _event(ottawa, toronto, "401879650"),
+            _event(toronto, ottawa, "401886441"),
         )
-        for event in fixtures:
-            event.provider = provider
-        return fixtures
 
     @pytest.mark.parametrize("token_index", [False, True])
     @pytest.mark.parametrize(
-        ("stream_name", "provider", "expected_id", "schedule_needed"),
+        ("stream_name", "expected_id", "schedule_needed"),
         [
-            ("Baltimore @ Toronto", "mlbstats", "401886441", True),
-            ("Toronto @ Baltimore", "mlbstats", "401879650", False),
-            ("Baltimore @ Toronto", "espn", "401879650", False),
+            ("Ottawa @ Toronto", "401886441", True),
+            ("Toronto @ Ottawa", "401879650", False),
         ],
     )
     def test_schedule_supplements_missing_reversed_fixture(
-        self, monkeypatch, token_index, stream_name, provider, expected_id, schedule_needed
+        self, monkeypatch, token_index, stream_name, expected_id, schedule_needed
     ):
-        wrong_orientation, correct_orientation = self._fixtures(provider)
+        wrong_orientation, correct_orientation = self._fixtures()
         service = MagicMock()
         service.get_team_schedule.return_value = [wrong_orientation, correct_orientation]
         cache = MagicMock()
         cache.get.return_value = None
-        matcher = make_team_matcher(service=service, cache=cache, include_leagues={"mlb"})
+        matcher = make_team_matcher(service=service, cache=cache, include_leagues={"nhl"})
 
         if token_index:
             monkeypatch.setenv("TEAMARR_TOKEN_INDEX", "1")
@@ -351,20 +347,20 @@ class TestMissingSplitSquadCandidates:
 
         result = matcher.match_multi_league(
             classified=classify_stream(stream_name),
-            enabled_leagues=["mlb"],
+            enabled_leagues=["nhl"],
             target_date=TODAY,
             group_id=1,
             stream_id=1,
             generation=1,
             user_tz=ZoneInfo("UTC"),
-            prefetched_events={"mlb": [wrong_orientation]},
+            prefetched_events={"nhl": [wrong_orientation]},
         )
 
         assert result.category is ResultCategory.MATCHED
         assert result.event.id == expected_id
         if schedule_needed:
             service.get_team_schedule.assert_called_once_with(
-                wrong_orientation.home_team.id, "mlb", days_ahead=3
+                wrong_orientation.home_team.id, "nhl", days_ahead=3
             )
         else:
             service.get_team_schedule.assert_not_called()
@@ -414,7 +410,7 @@ class TestMissingSplitSquadCandidates:
         service.get_team_schedule.return_value = [wrong_orientation, correct_orientation]
         cache = MagicMock()
         cache.get.return_value = None
-        matcher = make_team_matcher(service=service, cache=cache, include_leagues={"mlb"})
+        matcher = make_team_matcher(service=service, cache=cache, include_leagues={"nhl"})
         set_matchup_orders("auto", {})
 
         if token_index:
@@ -424,14 +420,14 @@ class TestMissingSplitSquadCandidates:
 
         try:
             result = matcher.match_multi_league(
-                classified=classify_stream("Baltimore Orioles vs Toronto Blue Jays"),
-                enabled_leagues=["mlb"],
+                classified=classify_stream("Ottawa Senators vs Toronto Maple Leafs"),
+                enabled_leagues=["nhl"],
                 target_date=TODAY,
                 group_id=1,
                 stream_id=1,
                 generation=1,
                 user_tz=ZoneInfo("UTC"),
-                prefetched_events={"mlb": [wrong_orientation]},
+                prefetched_events={"nhl": [wrong_orientation]},
             )
         finally:
             set_matchup_orders("auto", {})
@@ -446,8 +442,8 @@ class TestMissingSplitSquadCandidates:
 
         try:
             out = make_team_matcher()._match_against_candidates(
-                _ctx("Baltimore Orioles vs Toronto Blue Jays"),
-                (("mlb", wrong_orientation), ("mlb", correct_orientation)),
+                _ctx("Ottawa Senators vs Toronto Maple Leafs"),
+                (("nhl", wrong_orientation), ("nhl", correct_orientation)),
             )
         finally:
             set_matchup_orders("auto", {})

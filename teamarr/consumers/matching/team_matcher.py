@@ -1012,9 +1012,7 @@ class TeamMatcher:
         if (
             not result.is_matched
             or event is None
-            # MLB Stats has a distinct team-scoped future schedule. ESPN's
-            # future games (and the other league-wide feeds) reuse the slate.
-            or event.provider != "mlbstats"
+            or event.provider not in {"mlbstats", "espn"}
             or not event.home_team.id
             or not event.away_team.id
             or (self._include_leagues is not None and event.league not in self._include_leagues)

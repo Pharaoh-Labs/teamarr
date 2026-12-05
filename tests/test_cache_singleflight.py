@@ -100,13 +100,13 @@ def test_team_schedule_misses_coalesce_by_horizon(monkeypatch):
     assert provider.get_team_schedule.call_count == 2
 
 
-def test_failed_schedule_stays_unavailable_on_cache_hit(monkeypatch):
+def test_failed_schedule_is_retried(monkeypatch):
     provider, service = _service(monkeypatch)
     provider.get_team_schedule = Mock(side_effect=RuntimeError("unavailable"))
     for _ in range(2):
         with pytest.raises(RuntimeError, match="unavailable"):
             service.get_team_schedule("1", "mlb", 14)
-    provider.get_team_schedule.assert_called_once_with("1", "mlb", 14)
+    assert provider.get_team_schedule.call_count == 2
 
 
 def test_shared_buckets_are_singleflighted_across_target_dates(monkeypatch):
