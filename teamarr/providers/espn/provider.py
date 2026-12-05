@@ -16,6 +16,7 @@ from teamarr.core import (
     SEASON_REGULAR,
     Event,
     EventStatus,
+    IncompleteEvents,
     LeagueMappingSource,
     RacingSession,
     SportsProvider,
@@ -33,6 +34,7 @@ from teamarr.providers.espn.client import (
     COLLEGE_SCOREBOARD_DIVISIONS,
     ESPN_TEAM_ID_CORRECTIONS,
     ESPNClient,
+    PartialScoreboard,
     league_publishes_rankings,
     scoreboard_groups_for_divisions,
 )
@@ -305,8 +307,8 @@ class ESPNProvider(
     ) -> list[Event]:
         """Every match of one format on the day's score panel, deduped by event id."""
         data = self._client.get_cricket_panel(target_date.strftime("%Y%m%d"))
-        if not data:
-            return []
+        if data is None or not isinstance(data.get("scores"), list):
+            return IncompleteEvents()
         wanted = self.CRICKET_PANEL_FORMATS[format_key]
         events: list[Event] = []
         seen: set[str] = set()
@@ -378,8 +380,8 @@ class ESPNProvider(
             data = self._client.get_mma_scoreboard(
                 self._espn_mma_slug(league, sport_league), window
             )
-            if not data:
-                return []
+            if data is None or not isinstance(data.get("events"), list):
+                return IncompleteEvents()
             # Mixin handles: pure parsing only. The ±1-day fetch window IS the
             # superset; segment-aware date membership (a card touching two
             # days belongs to both, #345) is decided by the user-day window
@@ -408,9 +410,10 @@ class ESPNProvider(
         data = self._client.get_scoreboard(
             league, date_str, sport_league, self._scoreboard_groups(league)
         )
-        if not data:
-            return []
-        return self._parse_scoreboard_payload(data, league)
+        if data is None or not isinstance(data.get("events"), list):
+            return IncompleteEvents()
+        events = self._parse_scoreboard_payload(data, league)
+        return IncompleteEvents(events) if isinstance(data, PartialScoreboard) else events
 
     def _parse_scoreboard_payload(self, data: dict, league: str) -> list[Event]:
         # Capture league name from scoreboard for discovered leagues
