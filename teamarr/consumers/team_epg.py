@@ -297,25 +297,6 @@ class TeamEPGGenerator:
         included_events = []  # Track events that generated programmes (for filler)
 
         for i, event in enumerate(sorted_events):
-            # Determine next/last events for suffix resolution
-            # (uses full schedule for accurate .next vars)
-            next_event = sorted_events[i + 1] if i + 1 < len(sorted_events) else None
-            last_event = sorted_events[i - 1] if i > 0 else None
-
-            # Build template context (always build for .next/.last vars).
-            # The league variables describe the game, so they read the event's
-            # own league: a team that follows several used to label every game
-            # with its primary one (#1220). `league` stays the team's league.
-            context = self._context_builder.build_for_event(
-                event=event,
-                team_id=team_id,
-                league=event.league or league,
-                team_league=league,
-                team_stats=team_stats,
-                next_event=next_event,
-                last_event=last_event,
-            )
-
             # Calculate when this event's programme would end
             # V1 Parity: Use template custom duration if set
             template_dict = (
@@ -358,6 +339,18 @@ class TeamEPGGenerator:
             event_date = event_start_user.date()
             if event_date > output_cutoff_date:
                 continue
+
+            # Build only emitted contexts, using neighbours from the full
+            # schedule so .next and .last can still reach beyond this window.
+            context = self._context_builder.build_for_event(
+                event=event,
+                team_id=team_id,
+                league=event.league or league,
+                team_league=league,
+                team_stats=team_stats,
+                next_event=sorted_events[i + 1] if i + 1 < len(sorted_events) else None,
+                last_event=sorted_events[i - 1] if i > 0 else None,
+            )
 
             # Generate programme with template resolution
             programme = self._event_to_programme(

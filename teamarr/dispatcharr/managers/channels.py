@@ -6,6 +6,7 @@ during EPG generation cycles.
 
 import logging
 import threading
+from typing import Any
 
 from teamarr.dispatcharr.client import DispatcharrClient
 from teamarr.dispatcharr.types import (
@@ -186,6 +187,24 @@ class ChannelManager:
         """
         with self._lock:
             return self._try_populate_cache()
+
+    def fetch_channel_numbers(self) -> dict[int, Any] | None:
+        """Every channel's number as Dispatcharr holds it now, or ``None``.
+
+        Read from Dispatcharr each time, never from the cache: the cache is
+        cleared only by reconciliation, so between two clears it shows what
+        Teamarr last wrote, not what Dispatcharr holds (#1323). A read that
+        fails on any page answers ``None`` — a list with channels missing
+        would read as "those channels are gone".
+        """
+        raw_channels = self._client.paginated_get_or_none(
+            "/api/channels/channels/?page=1&page_size=1000",
+            error_context="channel numbers",
+            require_complete=True,
+        )
+        if raw_channels is None:
+            return None
+        return {c["id"]: c.get("channel_number") for c in raw_channels if c.get("id") is not None}
 
     def get_channels(self, use_cache: bool = True) -> list[DispatcharrChannel]:
         """Get all channels from Dispatcharr.
