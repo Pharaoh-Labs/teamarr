@@ -1012,15 +1012,25 @@ class TeamMatcher:
         if (
             not result.is_matched
             or event is None
+            or event.provider not in {"mlbstats", "espn"}
+            or not event.home_team.id
+            or not event.away_team.id
+            or (self._include_leagues is not None and event.league not in self._include_leagues)
             or self._has_away_home_orientation(ctx, event)
             or (separator not in {"@", "at"} and not separator.startswith("vs"))
         ):
             return ()
 
         known_ids = {(league, candidate.provider, candidate.id) for league, candidate in candidates}
-        scheduled = self._service.get_team_schedule(
-            event.home_team.id, event.league, days_ahead=self._days_ahead
-        )
+        try:
+            scheduled = self._service.get_team_schedule(
+                event.home_team.id, event.league, days_ahead=self._days_ahead
+            )
+        except Exception as exc:
+            logger.debug(
+                "[SPLIT_SQUAD] Supplemental schedule unavailable for %s: %s", event.id, exc
+            )
+            return ()
         supplemental = tuple(
             (event.league, candidate)
             for candidate in scheduled

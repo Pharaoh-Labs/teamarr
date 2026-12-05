@@ -8,7 +8,11 @@ now serializes the miss path per cache key so only the first thread fetches.
 
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
+from unittest.mock import Mock
+
+import pytest
 
 from teamarr.services import sports_data
 from teamarr.services.sports_data import SportsDataService
@@ -82,6 +86,27 @@ def test_distinct_keys_not_serialized_away(monkeypatch):
 
     # {d1-1, d1, d1+1} then only d2+1 is new — consecutive days share buckets.
     assert provider.calls == 4
+
+
+def test_team_schedule_misses_coalesce_by_horizon(monkeypatch):
+    provider, service = _service(monkeypatch)
+    provider.get_team_schedule = Mock(side_effect=lambda *args: provider.get_events("mlb", None))
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        assert (
+            list(pool.map(lambda _: service.get_team_schedule("1", "mlb", 3), range(10)))
+            == [[]] * 10
+        )
+    assert service.get_team_schedule("1", "mlb", 14) == []
+    assert provider.get_team_schedule.call_count == 2
+
+
+def test_failed_schedule_is_retried(monkeypatch):
+    provider, service = _service(monkeypatch)
+    provider.get_team_schedule = Mock(side_effect=RuntimeError("unavailable"))
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="unavailable"):
+            service.get_team_schedule("1", "mlb", 14)
+    assert provider.get_team_schedule.call_count == 2
 
 
 def test_shared_buckets_are_singleflighted_across_target_dates(monkeypatch):

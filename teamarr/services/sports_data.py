@@ -670,11 +670,16 @@ class SportsDataService:
         days_ahead: int = 14,
     ) -> list[Event]:
         """Get schedule for a team (past and future games)."""
-        cache_key = make_cache_key("schedule", league, team_id)
+        if not team_id:
+            return []
+        cache_key = make_cache_key("schedule", league, team_id, str(days_ahead))
 
-        # Check cache (deserialize from dict)
-        cached = self._cache.get(cache_key)
-        if cached is not None:
+        with self._cache.lock_key(cache_key):
+            cached = self._cache.get(cache_key)
+            if cached == _NOT_FOUND:
+                # Preserve the distinction for team-channel retirement: a
+                # provider failure is not evidence that a team's slate is empty.
+                raise RuntimeError(f"Team schedule temporarily unavailable for {league}/{team_id}")
             if isinstance(cached, list) and any(
                 _event_dict_is_stale(e) for e in cached if isinstance(e, dict)
             ):
@@ -683,23 +688,24 @@ class SportsDataService:
                     cache_key,
                 )
                 self._cache.delete(cache_key)
-            else:
+            elif cached is not None:
                 try:
                     return [_enrich_event_teams(_read_cached_event(e)) for e in cached]
                 except (KeyError, TypeError) as e:
                     logger.warning("[CACHE_ERROR] Deserialization failed: %s", e)
 
-        # Fetch from provider
-        for provider in self._providers:
-            if provider.supports_league(league):
-                events = provider.get_team_schedule(team_id, league, days_ahead)
-                if events:
-                    # Keep a snapshot separate from the provider result.
-                    self._cache.set(
-                        cache_key, [_copy_cached_event(e) for e in events], CACHE_TTL_SCHEDULE
-                    )
-                    return [_enrich_event_teams(e) for e in events]
-        return []
+            for provider in self._providers:
+                if provider.supports_league(league):
+                    events = provider.get_team_schedule(team_id, league, days_ahead)
+                    if isinstance(events, IncompleteEvents):
+                        return IncompleteEvents(_enrich_event_teams(e) for e in events)
+                    if events:
+                        self._cache.set(
+                            cache_key, [_copy_cached_event(e) for e in events], CACHE_TTL_SCHEDULE
+                        )
+                        return [_enrich_event_teams(e) for e in events]
+            self._cache.set(cache_key, [], CACHE_TTL_NEGATIVE)
+            return []
 
     def get_team(self, team_id: str, league: str) -> Team | None:
         """Get team details."""
@@ -1114,7 +1120,9 @@ class SportsDataService:
         """Invalidate all cached data for a team."""
         self._cache.delete(make_cache_key("team", league, team_id))
         self._cache.delete(make_cache_key("stats", league, team_id))
-        self._cache.delete(make_cache_key("schedule", league, team_id))
+        schedule_key = make_cache_key("schedule", league, team_id)
+        self._cache.delete(schedule_key)
+        self._cache.delete_prefix(schedule_key + ":")
 
     def provider_stats(self) -> dict:
         """Get statistics from all providers for UI feedback.

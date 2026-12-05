@@ -109,12 +109,14 @@ class CricketSeriesMixin:
         today = date.today()
         end = today + timedelta(days=days_ahead)
         years = set(range(today.year - 1, end.year + 1))
-        return [
+        season = self._cricket_series_events(league, years)
+        events = [
             event
-            for event in self._cricket_series_events(league, years)
+            for event in season
             if self._event_has_team(team_id, event)
             and (is_event_final(event) or event.start_time.date() <= end)
         ]
+        return IncompleteEvents(events) if isinstance(season, IncompleteEvents) else events
 
     def _get_cricket_series_recent_final(self, league: str) -> Event | None:
         today = date.today()
