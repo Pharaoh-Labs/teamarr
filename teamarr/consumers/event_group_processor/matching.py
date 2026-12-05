@@ -30,7 +30,8 @@ from teamarr.consumers.matching.epg_xtream import XtreamParseCache
 from teamarr.consumers.stream_match_cache import StreamMatchCache
 from teamarr.database.groups import EventEPGGroup
 from teamarr.database.settings import get_feed_separation_settings
-from teamarr.utilities.tz import get_user_timezone, to_utc
+from teamarr.utilities.sports import template_duration_override
+from teamarr.utilities.tz import get_user_timezone, now_user, to_utc
 
 logger = logging.getLogger(__name__)
 
@@ -1132,8 +1133,8 @@ class StreamMatching:
         sport_durations = self._load_sport_durations_cached()
         return expand_racing_segments(matched_streams, sport_durations, stream_timezone)
 
-    def _enrich_matched_events(self, matched_streams: list[dict]) -> list[dict]:
-        """Enrich all matched events with fresh status from provider.
+    def _enrich_matched_events(self, matched_streams: list[dict], conn: Connection) -> list[dict]:
+        """Refresh events in the lifecycle window or with a still-open channel.
 
         Fetches fresh event data from summary endpoint for each matched event.
         This ensures lifecycle filtering uses current final status, not stale
@@ -1154,11 +1155,39 @@ class StreamMatching:
         # avoids queueing redundant no-op calls.
         from concurrent.futures import ThreadPoolExecutor
 
+        lifecycle = self._get_lifecycle_service()
+        now = now_user()
+        open_events = None
         unique_events = {}
+        checked = set()
         for match in matched_streams:
             event = match.get("event")
-            if event:
-                unique_events.setdefault((event.league, event.id), event)
+            if not event:
+                continue
+            key = (event.league, event.id)
+            segment = match.get("segment")
+            if key in unique_events or (key, segment) in checked:
+                continue
+            checked.add((key, segment))
+            template = lifecycle._resolve_event_template(conn, event, None)
+            if lifecycle._timing_manager.window_exclusion(
+                event, template_duration_override(template), segment, now
+            ):
+                if open_events is None:
+                    # Open channels may originate in another group. Strip only
+                    # a known segment suffix; provider event ids can contain '-'.
+                    open_events = {
+                        (provider, eid.removesuffix(f"-{seg}") if seg else eid)
+                        for provider, eid, seg in conn.execute(
+                            "SELECT event_provider, event_id, segment FROM managed_channels "
+                            "WHERE deleted_at IS NULL"
+                        )
+                    }
+                if (event.provider, event.id) not in open_events and (
+                    not segment or (event.provider, f"{event.id}-{segment}") not in open_events
+                ):
+                    continue
+            unique_events[key] = event
 
         refreshed_by_key = {}
         if unique_events:
@@ -1187,12 +1216,12 @@ class StreamMatching:
             if event:
                 # Preserve all keys (including segment info for UFC)
                 enriched_match = dict(match)
-                enriched_match["event"] = refreshed_by_key[(event.league, event.id)]
+                enriched_match["event"] = refreshed_by_key.get((event.league, event.id), event)
                 enriched.append(enriched_match)
             else:
                 enriched.append(match)
 
-        logger.debug("[EVENT_EPG] Enriched %d matched events with fresh status", len(enriched))
+        logger.debug("[EVENT_EPG] Enriched %d unique events", len(unique_events))
         return enriched
 
     def _sort_matched_streams(

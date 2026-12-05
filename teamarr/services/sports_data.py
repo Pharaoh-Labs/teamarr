@@ -55,19 +55,26 @@ from teamarr.utilities.event_dates import (
     user_day_window,
 )
 from teamarr.utilities.event_status import is_event_final
-from teamarr.utilities.tz import get_user_timezone
+from teamarr.utilities.tz import get_user_timezone, now_utc
 
 logger = logging.getLogger(__name__)
 
-# Coalesce window for refresh_event_status. The same event is matched to many
-# channels and re-checked by the filler, so during one generation run an event
-# can be refreshed dozens-to-hundreds of times — each call invalidating the
-# event cache and re-hitting the provider summary endpoint serially. The marker
-# lives in the shared cache (so the teams and event-group passes coordinate),
-# and the window is short enough that separate scheduled runs still pull fresh
-# scores. Must stay well under CACHE_TTL_SINGLE_EVENT so get_event can serve the
-# cached event during the window.
+# Live/near-start revalidation and retry interval after a failed summary.
 REFRESH_COALESCE_TTL = 300  # seconds
+
+
+def _espn_summary_interval(event: Event, now: datetime) -> int:
+    """Seconds between successful summary reads, reevaluated as kickoff approaches."""
+    until_start = (event.start_time - now).total_seconds()
+    if is_event_final(event):
+        # Recheck a recent final for the late recap and scoring corrections.
+        return 6 * 3600 if until_start > -86400 else 86400
+    if event.status and event.status.state in {"scheduled", "pre"}:
+        if until_start > 86400:
+            return 6 * 3600
+        if until_start > 2 * 3600:
+            return 1800
+    return REFRESH_COALESCE_TTL
 
 # Negative-cache marker for get_event. A failed provider fetch must also be
 # cached: the refresh coalesce marker only skips the cache *delete*, so without
@@ -693,11 +700,15 @@ class SportsDataService:
         self._cache.set(cache_key, _NOT_FOUND, CACHE_TTL_NEGATIVE)
         return None
 
-    def get_event(self, event_id: str, league: str, *, refresh: bool = False) -> Event | None:
-        """Get a specific event by ID.
-
-        Uses shorter TTL (30min) since this is called for fresh scores/odds.
-        """
+    def get_event(
+        self,
+        event_id: str,
+        league: str,
+        *,
+        refresh: bool = False,
+        revalidate_for: Event | None = None,
+    ) -> Event | None:
+        """Read a summary, accounting for the latest scoreboard state when provided."""
         # Guard against empty event_id which would cause malformed API requests
         if not event_id:
             logger.warning(
@@ -706,6 +717,8 @@ class SportsDataService:
             return None
 
         cache_key = make_cache_key("event", league, event_id)
+        coalesce_key = make_cache_key("event_refresh", league, event_id)
+        refresh = refresh or revalidate_for is not None
 
         def load_from_cache() -> Event | None | _CacheMiss:
             """Return cached event, or _CACHE_MISS if absent/stale/corrupt."""
@@ -728,17 +741,35 @@ class SportsDataService:
                 logger.warning("[CACHE_ERROR] Deserialization failed: %s", e)
                 return _CACHE_MISS
 
-        if not refresh:
-            hit = load_from_cache()
-            if not isinstance(hit, _CacheMiss):
-                return hit
+        def fresh(hit: Event | None) -> bool:
+            if hit is None:  # a cached negative, still inside its short TTL
+                return True
+            if hit.provider != "espn" and not refresh:
+                return True
+            stamp = self._cache.get(coalesce_key)
+            if stamp is True:
+                return True  # short retry cooldown or legacy coalesce marker
+            if not isinstance(stamp, (int, float)):
+                return False
+            now = now_utc()
+            interval = _espn_summary_interval(hit, now)
+            if revalidate_for is not None and not is_event_final(hit):
+                observed_state = getattr(revalidate_for.status, "state", None)
+                if getattr(hit.status, "state", None) != observed_state or (
+                    hit.start_time != revalidate_for.start_time
+                ):
+                    interval = REFRESH_COALESCE_TTL
+            return now.timestamp() - stamp < interval
+
+        hit = load_from_cache()
+        if not isinstance(hit, _CacheMiss) and fresh(hit):
+            return hit
 
         # Coordinate refreshes across workers without removing the last good
         # summary while the new request is in flight (or if ESPN denies it).
         with self._cache.lock_key(cache_key):
             hit = load_from_cache()
-            coalesce_key = make_cache_key("event_refresh", league, event_id)
-            if not isinstance(hit, _CacheMiss) and (not refresh or self._cache.get(coalesce_key)):
+            if not isinstance(hit, _CacheMiss) and fresh(hit):
                 return hit
 
             for provider in self._providers:
@@ -746,14 +777,19 @@ class SportsDataService:
                     event = provider.get_event(event_id, league)
                     if event:
                         # Keep a snapshot separate from the provider result.
-                        self._cache.set(
-                            cache_key, _copy_cached_event(event), CACHE_TTL_SINGLE_EVENT
-                        )
-                        if refresh:
+                        ttl = CACHE_TTL_SINGLE_EVENT
+                        if event.provider == "espn":
+                            now = now_utc()
+                            interval = _espn_summary_interval(event, now)
+                            # Retain last-good data after its freshness marker expires.
+                            ttl = interval + 86400
+                            self._cache.set(coalesce_key, now.timestamp(), interval)
+                        elif refresh:
                             self._cache.set(coalesce_key, True, REFRESH_COALESCE_TTL)
+                        self._cache.set(cache_key, _copy_cached_event(event), ttl)
                         return _enrich_event_teams(event)
 
-            if refresh:
+            if refresh or isinstance(hit, Event):
                 self._cache.set(coalesce_key, True, REFRESH_COALESCE_TTL)
             if isinstance(hit, Event):
                 return hit
@@ -807,7 +843,7 @@ class SportsDataService:
         if not event:
             return event
 
-        fresh_event = self.get_event(event.id, event.league, refresh=True)
+        fresh_event = self.get_event(event.id, event.league, revalidate_for=event)
         if not fresh_event:
             logger.debug("[SPORTS_DATA] Could not refresh event %s, using cached status", event.id)
             return event
@@ -824,10 +860,21 @@ class SportsDataService:
         # is what makes the merge additive — an empty/None value in the fresh
         # response never clobbers data we already had.
         overlay: dict = {}
+        summary_state = fresh_event.status.state if fresh_event.status else ""
+        scoreboard_state = event.status.state if event.status else ""
+        playing = {"live", "in", "in_progress"}
+        # A cached summary (especially the last-good fallback after a denial)
+        # may lag the scoreboard across kickoff or the final whistle.
+        behind = event.provider == "espn" and (
+            (is_event_final(event) and not is_event_final(fresh_event))
+            or (scoreboard_state in playing and summary_state in {"pre", "scheduled"})
+        )
         for field_name in self._REFRESH_FIELDS:
             fresh_val = getattr(fresh_event, field_name, None)
             orig_val = getattr(event, field_name, None)
-            if field_name == "status":
+            if behind and field_name in ("status", "home_score", "away_score"):
+                overlay[field_name] = orig_val
+            elif field_name == "status":
                 # Status is the whole point of the refresh — always take fresh
                 # when present, even if state is unchanged (other status fields
                 # like clock/period may have updated).
@@ -842,8 +889,7 @@ class SportsDataService:
                 # Generated-preview facts are a pregame snapshot, not a live box score.
                 # Never attach summary facts first observed after kickoff, and
                 # never replace a snapshot already carried by this event.
-                fresh_state = fresh_event.status.state if fresh_event.status else ""
-                if fresh_state in {"in_progress", "in", "live", "final", "post"}:
+                if behind or summary_state in {"in_progress", "in", "live", "final", "post"}:
                     overlay[field_name] = orig_val
                 else:
                     overlay[field_name] = orig_val or fresh_val
