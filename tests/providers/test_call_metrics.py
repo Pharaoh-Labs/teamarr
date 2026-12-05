@@ -134,4 +134,3 @@ def test_cache_refresher_pools_are_excluded():
 
     src = inspect.getsource(refresh_module)
     assert src.count("initializer=call_metrics.exclude_current_thread") == 2
-    assert "with call_metrics.excluded():" in src

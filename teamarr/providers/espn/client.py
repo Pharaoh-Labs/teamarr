@@ -221,6 +221,20 @@ class ESPNClient(BaseHTTPClient):
         logger.warning("[ESPN] No database config for league '%s' - add to leagues table", league)
         return ("unknown", league)
 
+    def get_soccer_leagues(self) -> dict | None:
+        return self._request_json(
+            "https://sports.core.api.espn.com/v2/sports/soccer/leagues",
+            {"limit": 500},
+            label="leagues",
+        )
+
+    def get_soccer_league_slug(self, ref: str) -> str | None:
+        url = ref.replace("http://", "https://", 1)
+        if not url.startswith("https://sports.core.api.espn.com/v2/sports/soccer/leagues/"):
+            return None
+        data = self._request_json(url, label="leagues")
+        return data.get("slug") if data else None
+
     def _correct_team_id(self, league: str, team_id: str) -> str:
         """Apply team ID corrections for known ESPN mismatches.
 

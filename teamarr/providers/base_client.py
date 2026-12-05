@@ -24,11 +24,13 @@ import random
 import threading
 import time
 from dataclasses import dataclass
+from enum import Enum, auto
+from urllib.parse import urlsplit
 
 import httpx
 
 from teamarr.utilities import call_metrics
-from teamarr.utilities.provider_health import record_espn_forbidden
+from teamarr.utilities.provider_health import mark_espn_read_denied, record_espn_forbidden
 
 logger = logging.getLogger(__name__)
 
@@ -134,6 +136,55 @@ _cooldowns: dict[str, _ProviderCooldown] = {}
 _cooldowns_lock = threading.Lock()
 
 
+class _Admission(Enum):
+    SEND = auto()
+    SKIP = auto()
+    PROBE = auto()
+
+
+ESPN_FORBIDDEN_COOLDOWN_SECONDS = 60
+
+
+class _ForbiddenCooldown:
+    """One host's 403 deadline, shared by all ESPN clients in the process."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._until = 0.0
+        self._probing = False
+
+    def blocked(self) -> bool:
+        with self._lock:
+            return self._probing or _monotonic() < self._until
+
+    def admit(self) -> _Admission:
+        with self._lock:
+            if self._probing or _monotonic() < self._until:
+                return _Admission.SKIP
+            if self._until:
+                self._until = 0.0
+                self._probing = True
+                return _Admission.PROBE
+            return _Admission.SEND
+
+    def finish(self, admission: _Admission, status: int) -> None:
+        with self._lock:
+            probe = admission is _Admission.PROBE
+            if probe:
+                self._probing = False
+            if status == 403 or (probe and not 200 <= status < 300):
+                mark_espn_read_denied()
+                self._until = _monotonic() + ESPN_FORBIDDEN_COOLDOWN_SECONDS
+            # On success leave any newer deadline alone: another in-flight
+            # request may have returned a 403 while the probe was on the wire.
+
+
+_espn_forbidden = {
+    host: _ForbiddenCooldown()
+    for host in ("site.api.espn.com", "site.web.api.espn.com", "sports.core.api.espn.com")
+}
+
+
 class BaseHTTPClient:
     """Thread-safe pooled HTTP client with retry, backoff, and 429 handling."""
 
@@ -223,12 +274,29 @@ class BaseHTTPClient:
         """
         label = label if label is not None else url
         rate_limit_retries = 0
+        host = urlsplit(url).hostname if self.PROVIDER == "espn" else None
+        gate = _espn_forbidden.get(host) if host else None
 
         for attempt in range(self._retry_count + RATE_LIMIT_MAX_RETRIES):
-            self._cooldown.wait()
+            # Suppressed workers shouldn't wait on a provider-wide 429 either.
+            # Check again after that wait; a 403 may have landed meanwhile.
+            admission = _Admission.SKIP
+            if gate is None or not gate.blocked():
+                self._cooldown.wait()
+                admission = gate.admit() if gate else _Admission.SEND
+            if admission is _Admission.SKIP:
+                mark_espn_read_denied()
+                logger.debug("[ESPN] Suppressed request during 403 cooldown: %s", label)
+                call_metrics.record_suppressed(self.PROVIDER, label)
+                return None
             try:
-                client = self._get_client()
-                response = client.get(url, params=params)
+                status = 0
+                try:
+                    response = self._get_client().get(url, params=params)
+                    status = response.status_code
+                finally:
+                    if gate:
+                        gate.finish(admission, status)
 
                 # Handle 429 rate limit separately with longer backoff
                 if response.status_code == 429:
@@ -286,7 +354,7 @@ class BaseHTTPClient:
                 if e.response.status_code < 500:
                     call_metrics.record_failure(self.PROVIDER, label, str(e.response.status_code))
                     return None
-                if attempt < self._retry_count - 1:
+                if admission is not _Admission.PROBE and attempt < self._retry_count - 1:
                     _sleep(self._calculate_delay(attempt))
                     continue
                 call_metrics.record_failure(self.PROVIDER, label, str(e.response.status_code))
@@ -298,7 +366,7 @@ class BaseHTTPClient:
                 logger.warning("[%s] Request failed for %s: %s", self.LOG_TAG, url, e)
                 # Don't reset client here - causes race conditions in parallel
                 # processing; the httpx pool handles stale connections itself
-                if attempt < self._retry_count - 1:
+                if admission is not _Admission.PROBE and attempt < self._retry_count - 1:
                     _sleep(self._calculate_delay(attempt))
                     continue
                 call_metrics.record_failure(self.PROVIDER, label, "connection")
