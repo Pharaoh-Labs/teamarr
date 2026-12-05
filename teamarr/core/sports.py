@@ -43,6 +43,30 @@ SPORT_ALIASES: dict[str, str] = {
 }
 
 
+ESPN_MMA_LEAGUES = {"ufc", "pfl", "lfa"}
+ESPN_LEAGUES_WITHOUT_TEAMS = ESPN_MMA_LEAGUES | {
+    "boxing",
+    "olympics-mens-ice-hockey",
+    "olympics-womens-ice-hockey",
+    "atp",
+    "wta",
+}
+
+
+def supports_team_stats(team_id: str, sport: str, league: str, provider: str | None) -> bool:
+    """Only real teams in team competitions have team statistics."""
+    if (
+        not team_id
+        or not team_id.strip()
+        or team_id.startswith(("event_", "tournament_", "player_"))
+    ):
+        return False
+    sport = normalize_sport(sport)
+    if sport in {"mma", "boxing", "racing", "golf", "tennis"}:
+        return False
+    return provider != "espn" or (league not in ESPN_LEAGUES_WITHOUT_TEAMS and sport != "cricket")
+
+
 def normalize_sport(sport: str) -> str:
     """Normalize a sport name to canonical lowercase code.
 

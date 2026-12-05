@@ -23,7 +23,12 @@ from teamarr.core import (
     TeamStats,
     Venue,
 )
-from teamarr.core.sports import normalize_sport
+from teamarr.core.sports import (
+    ESPN_LEAGUES_WITHOUT_TEAMS,
+    ESPN_MMA_LEAGUES,
+    normalize_sport,
+    supports_team_stats,
+)
 from teamarr.providers.espn.client import (
     COLLEGE_SCOREBOARD_DIVISIONS,
     ESPN_TEAM_ID_CORRECTIONS,
@@ -793,7 +798,7 @@ class ESPNProvider(
     # a new promotion is a schema.sql row — this set is only the fallback for
     # when that lookup can't answer (see _is_mma), and the source of truth for
     # the endpoint-capability sets below.
-    MMA_LEAGUES = {"ufc", "pfl", "lfa"}
+    MMA_LEAGUES = ESPN_MMA_LEAGUES
 
     # Leagues without summary endpoint support
     # These leagues only have scoreboard data - no per-event detail endpoint
@@ -807,13 +812,7 @@ class ESPNProvider(
     # - Olympics: teams only in events, no team filtering/import needed
     # - Tennis: players ride as Teams with synthetic player_* ids (scoreboard
     #   athlete ids are null); ESPN's teams endpoints 400 on them (#282)
-    LEAGUES_WITHOUT_TEAMS = MMA_LEAGUES | {
-        "boxing",
-        "olympics-mens-ice-hockey",
-        "olympics-womens-ice-hockey",
-        "atp",
-        "wta",
-    }
+    LEAGUES_WITHOUT_TEAMS = ESPN_LEAGUES_WITHOUT_TEAMS
 
     def get_event(self, event_id: str, league: str) -> Event | None:
         """Fetch single event with full details from summary endpoint."""
@@ -1565,8 +1564,10 @@ class ESPNProvider(
         """
         # Get sport/league from database config
         sport_league = self._get_sport_league_from_db(league)
-        if sport_league and sport_league[0] == "cricket":
-            return None  # Cricket's team endpoint has no record/statistics payload.
+        if not supports_team_stats(
+            team_id, sport_league[0] if sport_league else "", league, "espn"
+        ):
+            return None
 
         data = self._client.get_team(league, team_id, sport_league)
         if not data or "team" not in data:

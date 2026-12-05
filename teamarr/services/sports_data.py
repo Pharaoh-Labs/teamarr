@@ -967,8 +967,12 @@ class SportsDataService:
     def get_team_stats(self, team_id: str, league: str) -> TeamStats | None:
         """Get detailed team statistics."""
         cache_key = make_cache_key("stats", league, team_id)
+        with self._cache.lock_key(cache_key):
+            return self._get_or_fetch_team_stats(team_id, league, cache_key)
 
-        # Check cache (deserialize from dict)
+    def _get_or_fetch_team_stats(
+        self, team_id: str, league: str, cache_key: str
+    ) -> TeamStats | None:
         cached = self._cache.get(cache_key)
         if cached is not None:
             if cached == _NOT_FOUND:
@@ -1032,16 +1036,17 @@ class SportsDataService:
         re-asking them once per team would be the expensive way to learn that.
         """
         cache_key = make_cache_key("rankings", league)
-        cached = self._cache.get(cache_key)
-        if cached is not None:
-            return cached
+        with self._cache.lock_key(cache_key):
+            cached = self._cache.get(cache_key)
+            if cached is not None:
+                return cached
 
-        for provider in self._providers:
-            if provider.supports_league(league):
-                rankings = provider.get_rankings(league)
-                self._cache.set(cache_key, rankings, CACHE_TTL_RANKINGS)
-                return rankings
-        return {}
+            for provider in self._providers:
+                if provider.supports_league(league):
+                    rankings = provider.get_rankings(league)
+                    self._cache.set(cache_key, rankings, CACHE_TTL_RANKINGS)
+                    return rankings
+            return {}
 
     # Cache management
 

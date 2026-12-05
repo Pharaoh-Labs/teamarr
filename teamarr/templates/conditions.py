@@ -638,7 +638,7 @@ class ConditionalDescriptionSelector:
             condition_value, priority, matched, selected (description),
             selected_for (list of fields), reason).
         """
-        options = self._parse_options(description_options)
+        options = self.parse_options(description_options)
         trace: list[dict[str, Any]] = []
         if not options:
             return {}, trace
@@ -753,12 +753,12 @@ class ConditionalDescriptionSelector:
         winner_index = next((r["index"] for r in trace if "description" in r["selected_for"]), None)
         runners_up = sorted(
             (opt.priority, i, opt.field_text("description"))
-            for i, opt in enumerate(self._parse_options(rows))
+            for i, opt in enumerate(self.parse_options(rows))
             if i != winner_index and trace[i]["matched"] and opt.field_text("description")
         )
         return fields, [text for _, _, text in runners_up], trace
 
-    def _parse_options(
+    def parse_options(
         self, description_options: str | list[dict[str, Any]] | None
     ) -> list[ConditionOption]:
         """Parse description options into ConditionOption objects."""
