@@ -18,7 +18,6 @@ from unittest.mock import MagicMock, patch
 
 from teamarr.core.types import Event, EventStatus, Team
 from teamarr.services.sports_data import SportsDataService
-from teamarr.utilities.cache import make_cache_key
 
 
 def _make_event(status_state: str = "scheduled", **overrides) -> Event:
@@ -231,34 +230,21 @@ class TestRefreshIsAdditive:
         assert result.season_type == "regular"
 
 
-class TestRefreshCacheInvalidation:
-    """First refresh invalidates the event cache for a fresh fetch; repeats
-    within the coalesce window reuse it instead of re-hitting the provider."""
+class TestRefreshCacheRevalidation:
+    def test_failed_refresh_preserves_last_good_summary(self):
+        from tests.fakes import FakeCache
 
-    def test_first_refresh_invalidates_then_coalesces(self):
         original = _make_event()
-        service = SportsDataService(providers=[])
-        # The service cache is a process-wide singleton, so a prior test may have
-        # left a coalesce marker for this event — start from a clean state.
-        service._cache.delete(make_cache_key("event_refresh", original.league, original.id))
-
-        mock_delete = MagicMock()
-        with (
-            patch.object(service, "get_event", return_value=original),
-            patch.object(service._cache, "delete", mock_delete),
-        ):
-            # First refresh: cache invalidated so the provider is hit fresh.
-            service.refresh_event_status(original)
-            assert mock_delete.call_count == 1
-            # Key shape: ("event", "mlb", "401")
-            call_args = mock_delete.call_args[0][0]
-            assert "401" in str(call_args)
-            assert "mlb" in str(call_args)
-
-            # Second refresh within the window: coalesced — no re-invalidation,
-            # so a popular event matched to many channels fetches once per run.
-            service.refresh_event_status(original)
-            assert mock_delete.call_count == 1
+        last_good = _make_event(home_score=4)
+        provider = MagicMock()
+        provider.get_event.side_effect = [last_good, None]
+        service = SportsDataService(providers=[provider])
+        service._cache = FakeCache()
+        assert service.get_event(original.id, original.league).home_score == 4
+        for _ in range(2):
+            assert service.refresh_event_status(original).home_score == 4
+        assert service.get_event(original.id, original.league).home_score == 4
+        assert provider.get_event.call_count == 2
 
 
 class TestOddsOverlay:

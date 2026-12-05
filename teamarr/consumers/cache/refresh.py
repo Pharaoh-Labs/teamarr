@@ -8,6 +8,8 @@ import os
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextvars import copy_context
+from threading import Event
 
 from teamarr.core import SportsProvider
 from teamarr.database import get_db
@@ -19,6 +21,7 @@ from teamarr.database.team_cache import (
 from teamarr.providers import ProviderRegistry
 from teamarr.providers.espn.client import ESPNClient
 from teamarr.utilities import call_metrics
+from teamarr.utilities.provider_health import watch_espn_denials
 from teamarr.utilities.tz import utcnow_iso
 
 from .queries import TeamLeagueCache
@@ -103,11 +106,12 @@ class CacheRefresher:
         The refresh's provider calls are not a generation run's: the run-scoped
         counter ignores this thread and the worker pools below (#1145).
         """
-        with call_metrics.excluded():
-            return self._refresh(progress_callback)
+        with call_metrics.excluded(), watch_espn_denials() as denied:
+            return self._refresh(denied, progress_callback)
 
     def _refresh(
         self,
+        denied: Event,
         progress_callback: Callable[[str, int], None] | None = None,
     ) -> dict:
         """Refresh entire cache from all registered providers.
@@ -191,6 +195,8 @@ class CacheRefresher:
             all_teams, all_leagues = self._merge_with_seed(all_teams, all_leagues)
 
             # Save to database (95-100%)
+            if denied.is_set():
+                raise RuntimeError("ESPN denied requests during discovery; keeping prior cache")
             report(f"Saving {len(all_teams)} teams, {len(all_leagues)} leagues...", 95)
             self._save_cache(all_teams, all_leagues)
 
@@ -279,13 +285,15 @@ class CacheRefresher:
                 continue
             season = self._conference_season(sport)
             try:
-                groups = self._fetch_conference_tree(client, sport, espn_league, season, roots)
-                if not groups:
-                    # Wrong season guess (e.g. tree not published yet) — try
-                    # the adjacent year before giving up.
-                    season -= 1
+                with watch_espn_denials() as denied:
                     groups = self._fetch_conference_tree(client, sport, espn_league, season, roots)
-                if not groups:
+                    if not groups and not denied.is_set():
+                        # Unpublished season: try the adjacent year.
+                        season -= 1
+                        groups = self._fetch_conference_tree(
+                            client, sport, espn_league, season, roots
+                        )
+                if not groups or denied.is_set():
                     logger.warning("[CONFERENCES] No tree for %s — skipped", league_slug)
                     continue
                 with self._db() as conn:
@@ -476,9 +484,13 @@ class CacheRefresher:
             )
 
         try:
-            teams = provider.get_league_teams(league_code) or []
+            with watch_espn_denials() as denied:
+                teams = provider.get_league_teams(league_code) or []
         except Exception as e:  # noqa: BLE001 — best-effort; report, don't crash create
             return fail(str(e))
+
+        if denied.is_set():
+            return fail("ESPN requests were denied during discovery; keeping prior cache")
 
         team_entries = [
             {
@@ -732,7 +744,7 @@ class CacheRefresher:
             max_workers=self.MAX_WORKERS, initializer=call_metrics.exclude_current_thread
         ) as executor:
             futures = {
-                executor.submit(fetch_league_teams, slug, sport): (slug, sport)
+                executor.submit(copy_context().run, fetch_league_teams, slug, sport): (slug, sport)
                 for slug, sport in all_leagues_with_sport
             }
 
@@ -813,15 +825,12 @@ class CacheRefresher:
         self, progress_callback: Callable[[str, int], None] | None = None
     ) -> list[str]:
         """Fetch all ESPN soccer league slugs."""
-        import httpx
-
-        url = "https://sports.core.api.espn.com/v2/sports/soccer/leagues?limit=500"
+        client = ESPNClient(timeout=30)
 
         try:
-            with httpx.Client(timeout=30) as client:
-                response = client.get(url)
-                response.raise_for_status()
-                data = response.json()
+            data = client.get_soccer_leagues()
+            if not data:
+                return []
 
             # Extract league refs and fetch slugs
             league_refs = data.get("items", [])
@@ -829,24 +838,14 @@ class CacheRefresher:
             total = len(league_refs)
             completed = 0
 
-            def fetch_slug(ref_url: str) -> str | None:
-                try:
-                    with httpx.Client(timeout=10) as client:
-                        resp = client.get(ref_url)
-                        if resp.status_code == 200:
-                            return resp.json().get("slug")
-                except (httpx.RequestError, httpx.HTTPStatusError) as e:
-                    logger.debug(
-                        "[CACHE_REFRESH] Failed to fetch league slug from %s: %s", ref_url, e
-                    )
-                return None
-
             # Fetch slugs in parallel
             with ThreadPoolExecutor(
                 max_workers=self.MAX_WORKERS, initializer=call_metrics.exclude_current_thread
             ) as executor:
                 futures = {
-                    executor.submit(fetch_slug, ref["$ref"]): ref
+                    executor.submit(
+                        copy_context().run, client.get_soccer_league_slug, ref["$ref"]
+                    ): ref
                     for ref in league_refs
                     if "$ref" in ref
                 }
@@ -870,6 +869,8 @@ class CacheRefresher:
         except Exception as e:
             logger.error("[CACHE_REFRESH] Failed to fetch ESPN soccer leagues: %s", e)
             return []
+        finally:
+            client.close()
 
     def _should_include_soccer_league(self, slug: str) -> bool:
         """Filter out junk soccer leagues."""
@@ -1030,6 +1031,14 @@ class CacheRefresher:
 
         with self._db() as conn:
             cursor = conn.cursor()
+            if error:
+                # Retain the last successful snapshot's counts and freshness.
+                cursor.execute(
+                    "UPDATE cache_meta SET refresh_duration_seconds = ?, last_error = ? "
+                    "WHERE id = 1",
+                    (duration, error),
+                )
+                return
             cursor.execute(
                 """
                 UPDATE cache_meta SET

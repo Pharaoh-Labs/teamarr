@@ -693,7 +693,7 @@ class SportsDataService:
         self._cache.set(cache_key, _NOT_FOUND, CACHE_TTL_NEGATIVE)
         return None
 
-    def get_event(self, event_id: str, league: str) -> Event | None:
+    def get_event(self, event_id: str, league: str, *, refresh: bool = False) -> Event | None:
         """Get a specific event by ID.
 
         Uses shorter TTL (30min) since this is called for fresh scores/odds.
@@ -728,16 +728,17 @@ class SportsDataService:
                 logger.warning("[CACHE_ERROR] Deserialization failed: %s", e)
                 return _CACHE_MISS
 
-        hit = load_from_cache()
-        if not isinstance(hit, _CacheMiss):
-            return hit
-
-        # Single-flight: collapse concurrent identical summary fetches (the
-        # coalesce marker in refresh_event_status has a check-then-act race when
-        # two threads enter together) into one upstream request.
-        with self._cache.lock_key(cache_key):
+        if not refresh:
             hit = load_from_cache()
             if not isinstance(hit, _CacheMiss):
+                return hit
+
+        # Coordinate refreshes across workers without removing the last good
+        # summary while the new request is in flight (or if ESPN denies it).
+        with self._cache.lock_key(cache_key):
+            hit = load_from_cache()
+            coalesce_key = make_cache_key("event_refresh", league, event_id)
+            if not isinstance(hit, _CacheMiss) and (not refresh or self._cache.get(coalesce_key)):
                 return hit
 
             for provider in self._providers:
@@ -748,8 +749,14 @@ class SportsDataService:
                         self._cache.set(
                             cache_key, _copy_cached_event(event), CACHE_TTL_SINGLE_EVENT
                         )
+                        if refresh:
+                            self._cache.set(coalesce_key, True, REFRESH_COALESCE_TTL)
                         return _enrich_event_teams(event)
 
+            if refresh:
+                self._cache.set(coalesce_key, True, REFRESH_COALESCE_TTL)
+            if isinstance(hit, Event):
+                return hit
             # Short TTL: don't mask an event that becomes available, just absorb
             # the per-channel refresh fan-out within one coalesce window.
             self._cache.set(cache_key, _EVENT_NOT_FOUND, REFRESH_COALESCE_TTL)
@@ -800,21 +807,7 @@ class SportsDataService:
         if not event:
             return event
 
-        # Coalesce repeated refreshes of the same event within a run. Normally we
-        # invalidate the event cache to force a fresh provider fetch, but the same
-        # event is refreshed once per channel (and again by the filler), so a
-        # popular event would otherwise trigger many identical serial summary
-        # fetches. Skip the invalidating delete when we've already refreshed this
-        # event inside the coalesce window — get_event then serves the fresh-enough
-        # copy from the (30-min) event cache. The marker is in the shared cache so
-        # the teams and event-group passes coordinate.
-        cache_key = make_cache_key("event", event.league, event.id)
-        coalesce_key = make_cache_key("event_refresh", event.league, event.id)
-        if not self._cache.get(coalesce_key):
-            self._cache.delete(cache_key)
-            self._cache.set(coalesce_key, True, REFRESH_COALESCE_TTL)
-
-        fresh_event = self.get_event(event.id, event.league)
+        fresh_event = self.get_event(event.id, event.league, refresh=True)
         if not fresh_event:
             logger.debug("[SPORTS_DATA] Could not refresh event %s, using cached status", event.id)
             return event

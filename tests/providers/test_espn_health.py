@@ -3,6 +3,7 @@
 import httpx
 
 from teamarr.api.routes.health import health_check
+from teamarr.providers import base_client
 from teamarr.providers.base_client import BaseHTTPClient
 from teamarr.providers.espn.client import ESPNClient
 from teamarr.utilities import call_metrics, provider_health
@@ -11,6 +12,7 @@ from teamarr.utilities import call_metrics, provider_health
 def test_espn_warning_expires_after_the_latest_403(monkeypatch):
     now = 100.0
     monkeypatch.setattr(provider_health, "monotonic", lambda: now)
+    monkeypatch.setattr(base_client, "_monotonic", lambda: now)
     monkeypatch.setattr(provider_health, "_last_espn_forbidden", None)
     responses = iter([403, 404, 403, 200, 403])
     requests = []
