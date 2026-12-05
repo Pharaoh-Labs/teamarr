@@ -4,10 +4,16 @@ Algorithm tuning constants for stream-to-event matching.
 For pattern/alias data, see teamarr/utilities/constants.py
 """
 
+from datetime import date
+
 # How far back to search for events when matching streams.
 # Allows matching streams for recently-finished events (for stats tracking).
 # The lifecycle layer filters out past events after matching.
 MATCH_WINDOW_DAYS = 30
+
+
+def in_match_window(day: date, target_date: date, days_ahead: int) -> bool:
+    return -MATCH_WINDOW_DAYS <= (day - target_date).days <= days_ahead
 
 # Longest near-miss explanation persisted on a failed match (#661). It rides in
 # every support bundle at up to 500 failure rows per run, so it is capped to

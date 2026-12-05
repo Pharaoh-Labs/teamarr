@@ -455,6 +455,18 @@ class PersistentTTLCache:
                 if entry[1] <= 0:
                     del self._keylocks[key]
 
+    def delete_prefix(self, prefix: str) -> None:
+        """Invalidate all horizon variants of a cached lookup."""
+        keys = {k for k in self._memory_cache.get_all_entries() if k.startswith(prefix)}
+        # An unexpired persisted entry may have been evicted from memory.
+        with get_db() as conn:
+            rows = conn.execute(
+                "SELECT cache_key FROM service_cache WHERE instr(cache_key, ?) = 1", (prefix,)
+            )
+            keys.update(row[0] for row in rows)
+        for key in keys:
+            self.delete(key)
+
     def clear(self) -> None:
         """Clear all cached values."""
 

@@ -30,6 +30,7 @@ from teamarr.consumers.matching.classifier import (
     detect_nascar_series,
     detect_racing_series_leagues,
 )
+from teamarr.consumers.matching.constants import in_match_window
 from teamarr.consumers.matching.result import (
     FailedReason,
     FilteredReason,
@@ -180,6 +181,7 @@ class RacingMatcher:
         service: SportsDataService,
         cache: StreamMatchCache,
         db_factory: Any = None,
+        days_ahead: int = 3,
     ):
         """Initialize matcher.
 
@@ -191,6 +193,7 @@ class RacingMatcher:
         self._service = service
         self._cache = cache
         self._db_factory = db_factory
+        self._days_ahead = days_ahead
         self._feed_keywords: dict[str, list] = {}
 
     def _names_a_race_feed(self, league: str, stream_name: str) -> bool:
@@ -287,6 +290,14 @@ class RacingMatcher:
         if match_date is None:
             match_date = anchor_dt.astimezone(user_tz).date() if anchor_dt else target_date
 
+        if not in_match_window(match_date, target_date, self._days_ahead):
+            return MatchOutcome.failed(
+                FailedReason.NO_RACING_MATCH,
+                stream_name=classified.normalized.original,
+                stream_id=stream_id,
+                detail=f"{match_date} is outside the match window",
+            )
+
         ctx = RacingMatchContext(
             stream_name=classified.normalized.original,
             stream_id=stream_id,
@@ -309,6 +320,17 @@ class RacingMatcher:
                 cache_result.event.name if cache_result.event else "None",
             )
             return cache_result
+
+        # A weekend spanning New Year may belong to either year's event.
+        years = _years_in_text(ctx.stream_name)
+        weekend_years = {(match_date + timedelta(days=n)).year for n in (-7, 0, 7)}
+        if years and years.isdisjoint(weekend_years):
+            return MatchOutcome.failed(
+                FailedReason.NO_RACING_MATCH,
+                stream_name=ctx.stream_name,
+                stream_id=stream_id,
+                detail=f"Year(s) {sorted(years)} suggest an archival replay",
+            )
 
         # Get events for this league (TSDB leagues use cache-only)
         is_tsdb = self._service.get_provider_name(league) == "tsdb"
@@ -339,7 +361,6 @@ class RacingMatcher:
         # racing text evidence, and a near-perfect fuzzy match). A text with
         # no year (the normal case) is unaffected; any mentioned year
         # matching the event keeps it ("... Indycar 2026 (2026-07-19 ...)").
-        years = _years_in_text(ctx.stream_name)
         if years:
             window_events = [e for e in window_events if e.start_time.year in years]
             if not window_events:

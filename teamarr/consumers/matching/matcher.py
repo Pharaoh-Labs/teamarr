@@ -458,7 +458,7 @@ class StreamMatcher:
         self._db_factory = db_factory
         self._group_id = group_id
         self._search_leagues = search_leagues
-        self._include_leagues = set(include_leagues or search_leagues)
+        self._include_leagues = set(search_leagues if include_leagues is None else include_leagues)
         self._include_final_events = include_final_events
         self._sport_durations = sport_durations or {}
         self._user_tz = user_tz or get_user_timezone()
@@ -540,8 +540,12 @@ class StreamMatcher:
             include_leagues=self._include_leagues,
         )
         self._event_matcher = EventCardMatcher(service, self._cache)
-        self._racing_matcher = RacingMatcher(service, self._cache, db_factory=db_factory)
-        self._tennis_matcher = TennisMatcher(service, self._cache, majors_only=tennis_majors_only)
+        self._racing_matcher = RacingMatcher(
+            service, self._cache, db_factory=db_factory, days_ahead=self._days_ahead
+        )
+        self._tennis_matcher = TennisMatcher(
+            service, self._cache, majors_only=tennis_majors_only, days_ahead=self._days_ahead
+        )
         # EPG tennis programmes that could not be resolved to a matchup, per
         # tvg_id (mf7.9) — surfaced on the linear stream's result in
         # _reconcile_epg when nothing else matched.
@@ -1353,9 +1357,9 @@ class StreamMatcher:
             # 2026-07-05 fan-out cannot recur. If it binds nothing, the
             # programme falls through to the ordinary routing below.
             is_tennis = classified.category == StreamCategory.TENNIS_MATCH
-            if is_tennis or self._program_names_tennis_tournament(program, epg_input):
+            if is_tennis or self._program_names_tennis_tournament(program, epg_input, target_date):
                 tennis_outcomes = self._match_tennis_program(
-                    program, classified, epg_input, stream_id, tvg_id
+                    program, classified, epg_input, stream_id, tvg_id, target_date
                 )
                 for outcome in tennis_outcomes:
                     outcome.match_method = MatchMethod.EPG
@@ -1554,7 +1558,7 @@ class StreamMatcher:
             )
         return plan
 
-    def _program_names_tennis_tournament(self, program, epg_input: str) -> bool:
+    def _program_names_tennis_tournament(self, program, epg_input: str, target_date: date) -> bool:
         """EPG gate (#689): does this programme name a pooled tennis tournament?"""
         tennis_leagues = self._tennis_leagues()
         if not tennis_leagues or program.start_dt is None:
@@ -1562,7 +1566,7 @@ class StreamMatcher:
         description = (program.description or "").strip()
         text = f"{epg_input} | {description}" if description else epg_input
         return self._tennis_matcher.names_tournament(
-            text, tennis_leagues, program.start_dt, self._user_tz
+            text, tennis_leagues, program.start_dt, self._user_tz, target_date
         )
 
     def _match_tennis_program(
@@ -1572,6 +1576,7 @@ class StreamMatcher:
         epg_input: str,
         stream_id: int,
         tvg_id: str,
+        target_date: date,
     ) -> list[MatchOutcome]:
         """Tennis EPG programme → matched outcomes (mf7.9, #642).
 
@@ -1590,6 +1595,7 @@ class StreamMatcher:
             leagues=tennis_leagues,
             program_start=program.start_dt,
             program_end=program.end_dt,
+            target_date=target_date,
             stream_id=stream_id,
             user_tz=self._user_tz,
             duration_hours=self._sport_durations.get("tennis", 3.0),
@@ -1946,7 +1952,9 @@ class StreamMatcher:
         """Match an event card stream (UFC, boxing)."""
         # Find the event card league in our search leagues
         event_card_leagues = [
-            lg for lg in self._search_leagues if self._league_event_types.get(lg) == "event_card"
+            lg
+            for lg in self._search_leagues
+            if lg in self._include_leagues and self._league_event_types.get(lg) == "event_card"
         ]
 
         if not event_card_leagues:
@@ -2012,7 +2020,7 @@ class StreamMatcher:
         racing_leagues = [
             lg
             for lg in self._search_leagues
-            if self._league_event_types.get(lg) == "event"
+            if lg in self._include_leagues and self._league_event_types.get(lg) == "event"
             and self._league_sports.get(lg, "racing") == "racing"
         ]
 
@@ -2100,7 +2108,7 @@ class StreamMatcher:
         return [
             lg
             for lg in self._search_leagues
-            if self._league_event_types.get(lg) == "event"
+            if lg in self._include_leagues and self._league_event_types.get(lg) == "event"
             and self._league_sports.get(lg) == "tennis"
         ]
 
