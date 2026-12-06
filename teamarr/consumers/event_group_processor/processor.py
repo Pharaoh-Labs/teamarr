@@ -38,6 +38,7 @@ from teamarr.database.subscription import (
 )
 from teamarr.services import SportsDataService, create_default_service
 from teamarr.utilities.art_url import read_art_base_url
+from teamarr.utilities.logging import log_context
 from teamarr.utilities.tz import now_utc
 from teamarr.utilities.xmltv import merge_xmltv_content
 
@@ -415,14 +416,15 @@ class EventGroupProcessor(
 
                     status_cb = make_status_cb(group.name, grp_idx)
 
-                result = self._process_group_internal(
-                    conn,
-                    group,
-                    target_date,
-                    stream_progress_callback=stream_cb,
-                    status_callback=status_cb,
-                    run_id=run_id,
-                )
+                with log_context(src=group.id):
+                    result = self._process_group_internal(
+                        conn,
+                        group,
+                        target_date,
+                        stream_progress_callback=stream_cb,
+                        status_callback=status_cb,
+                        run_id=run_id,
+                    )
                 batch_result.results.append(result)
                 processed_group_ids.append(group.id)
                 processed_count += 1

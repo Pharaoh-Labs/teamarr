@@ -943,6 +943,7 @@ class StreamMatcher:
             self._feed_home_terms,
             self._feed_away_terms,
             event_league_sport=event_league_sport,
+            stream_id=stream_id,
         )
 
         # A stream the user skipped stays skipped however it would have been

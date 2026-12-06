@@ -28,7 +28,8 @@ services:
       # - LOG_FORMAT=text
 
       # Log directory (default: /app/data/logs in Docker, ./logs locally)
-      # Logs are written to: teamarr.log (main), teamarr_errors.log (errors only)
+      # Logs are written to: teamarr.log (everything), teamarr_info.log (INFO and
+      # above), teamarr_errors.log (errors only); rotated files are gzipped
       # - LOG_DIR=/app/data/logs
 
       # ESPN API tuning (for users with DNS throttling from PiHole, AdGuard, etc.)

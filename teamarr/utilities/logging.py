@@ -19,20 +19,149 @@ Environment variables:
     LOG_FORMAT: "text" or "json" (default: text)
 """
 
+import gzip
 import json
 import logging
 import os
+import re
+import shutil
 import sys
 import threading
+from collections.abc import Callable
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from typing import ParamSpec, TypeVar
 
 from teamarr.config import VERSION
 
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
+
 # Track if logging has been configured
 _configured = False
+
+# The log files (#1344). ``teamarr.log`` is the full DEBUG record, and on an
+# install with many sources one run writes about 20 MB of it; the INFO file
+# holds the run and source summaries only, so they outlive the per-stream
+# detail by weeks. Rotated files are gzipped (this text compresses about 20:1),
+# which is what lets the counts be this high: the sizes are of the live file,
+# a rotated one takes about a twentieth of that on disk.
+MAIN_LOG = "teamarr.log"
+INFO_LOG = "teamarr_info.log"
+ERROR_LOG = "teamarr_errors.log"
+MAIN_LOG_BYTES = 20 * 1024 * 1024
+MAIN_LOG_BACKUPS = 50
+INFO_LOG_BYTES = 10 * 1024 * 1024
+INFO_LOG_BACKUPS = 20
+ERROR_LOG_BYTES = 10 * 1024 * 1024
+ERROR_LOG_BACKUPS = 3
+
+# What a line was written for: the run, the source being processed (#1344).
+# Held as a tuple of pairs so a worker thread can be handed the same value.
+_log_fields: ContextVar[tuple[tuple[str, object], ...]] = ContextVar("log_fields", default=())
+
+
+@contextmanager
+def log_context(**fields: object):
+    """Stamp every line written inside the block with ``key=value`` fields.
+
+    Nested blocks add to the outer ones (a source inside a run), and a field
+    given as None is left out. A thread started inside the block does not see
+    the fields; wrap what it runs in ``carry_log_context``.
+    """
+    merged = dict(_log_fields.get())
+    merged.update({k: v for k, v in fields.items() if v is not None})
+    token = _log_fields.set(tuple(merged.items()))
+    try:
+        yield
+    finally:
+        _log_fields.reset(token)
+
+
+def carry_log_context(fn: Callable[_P, _R]) -> Callable[_P, _R]:
+    """Wrap ``fn`` so a pool thread writes with the caller's log fields."""
+    captured = _log_fields.get()
+
+    def wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+        token = _log_fields.set(captured)
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            _log_fields.reset(token)
+
+    return wrapper
+
+
+def _context_prefix() -> str:
+    fields = _log_fields.get()
+    if not fields:
+        return ""
+    return "[" + " ".join(f"{k}={v}" for k, v in fields) + "] "
+
+
+class ContextFormatter(logging.Formatter):
+    """Text formatter that puts the log fields in front of the message."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        record.ctx = _context_prefix()
+        return super().format(record)
+
+
+class CompressedRotatingFileHandler(RotatingFileHandler):
+    """A rotating file whose rotated copies are gzipped (``name.1.gz``)."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.namer = lambda name: name + ".gz"
+        self.rotator = _gzip_rotate
+
+
+def _gzip_rotate(source: str, dest: str) -> None:
+    """Compress ``source`` into ``dest`` and remove it.
+
+    When the copy cannot be written (a full disk is the likely reason) the
+    rotated text is dropped: left in place, the live file would grow without
+    limit and every later line would try the same rotation again.
+    """
+    try:
+        with open(source, "rb") as raw, gzip.open(dest, "wb", compresslevel=6) as packed:
+            shutil.copyfileobj(raw, packed)
+    except OSError:
+        try:
+            os.remove(dest)
+        except OSError:
+            pass
+    os.remove(source)
+
+
+_PLAIN_BACKUP = re.compile(r"\.\d+$")
+
+
+def _compress_plain_backups(log_path: Path, filename: str) -> None:
+    """Gzip rotated files left by a build that did not compress them.
+
+    The handler only ever shifts ``name.N.gz``; an old ``name.N`` would
+    otherwise stay on disk for ever. Runs before the handlers open.
+    """
+    try:
+        candidates = sorted(log_path.glob(filename + ".*"))
+    except OSError:
+        return
+    for path in candidates:
+        if not _PLAIN_BACKUP.search(path.name):
+            continue
+        packed = path.with_name(path.name + ".gz")
+        try:
+            if packed.exists():
+                path.unlink()
+            else:
+                _gzip_rotate(str(path), str(packed))
+        except OSError:
+            continue
+
 
 # The console StreamHandler, kept for runtime level changes (#585). The file
 # handlers are deliberately NOT adjustable: teamarr.log always captures DEBUG.
@@ -60,6 +189,8 @@ class JSONFormatter(logging.Formatter):
             "module": record.module,
             "line": record.lineno,
         }
+        if fields := _log_fields.get():
+            log_data["context"] = dict(fields)
 
         # Add exception info if present
         if record.exc_info:
@@ -102,8 +233,8 @@ def _get_formatter(use_json: bool = False) -> logging.Formatter:
     if use_json:
         return JSONFormatter()
 
-    return logging.Formatter(
-        fmt="%(asctime)s | %(levelname)-8s | %(name)s:%(lineno)d | %(message)s",
+    return ContextFormatter(
+        fmt="%(asctime)s | %(levelname)-8s | %(name)s:%(lineno)d | %(ctx)s%(message)s",
         datefmt="%Y-%m-%d %H:%M:%S",
     )
 
@@ -173,12 +304,14 @@ def setup_logging(
     console_handler.setLevel(level)
     console_handler.setFormatter(formatter)
 
-    # === Main Log File (rotating) ===
-    main_log = log_path / "teamarr.log"
-    file_handler = RotatingFileHandler(
-        main_log,
-        maxBytes=10 * 1024 * 1024,  # 10MB
-        backupCount=5,
+    for name in (MAIN_LOG, INFO_LOG, ERROR_LOG):
+        _compress_plain_backups(log_path, name)
+
+    # === Main Log File (rotating, full DEBUG) ===
+    file_handler = CompressedRotatingFileHandler(
+        log_path / MAIN_LOG,
+        maxBytes=MAIN_LOG_BYTES,
+        backupCount=MAIN_LOG_BACKUPS,
         encoding="utf-8",
     )
     file_handler.setLevel(logging.DEBUG)  # Always log DEBUG to file
@@ -186,12 +319,21 @@ def setup_logging(
     file_handler.addFilter(_QuietDebugFilter())
     console_handler.addFilter(_QuietDebugFilter())
 
+    # === Summary Log File (INFO and above, #1344) ===
+    info_handler = CompressedRotatingFileHandler(
+        log_path / INFO_LOG,
+        maxBytes=INFO_LOG_BYTES,
+        backupCount=INFO_LOG_BACKUPS,
+        encoding="utf-8",
+    )
+    info_handler.setLevel(logging.INFO)
+    info_handler.setFormatter(formatter)
+
     # === Error Log File (errors only) ===
-    error_log = log_path / "teamarr_errors.log"
-    error_handler = RotatingFileHandler(
-        error_log,
-        maxBytes=10 * 1024 * 1024,  # 10MB
-        backupCount=3,
+    error_handler = CompressedRotatingFileHandler(
+        log_path / ERROR_LOG,
+        maxBytes=ERROR_LOG_BYTES,
+        backupCount=ERROR_LOG_BACKUPS,
         encoding="utf-8",
     )
     error_handler.setLevel(logging.ERROR)
@@ -210,6 +352,7 @@ def setup_logging(
 
     root_logger.addHandler(console_handler)
     root_logger.addHandler(file_handler)
+    root_logger.addHandler(info_handler)
     root_logger.addHandler(error_handler)
 
     # === Quiet Noisy Loggers ===

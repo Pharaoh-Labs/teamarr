@@ -458,13 +458,8 @@ def get_subscription_template_for_event(
     if not templates:
         return None
 
-    logger.debug(
-        "[SUBSCRIPTION] Resolving template for sport=%r, league=%r, templates=%s",
-        event_sport,
-        event_league,
-        [(t.template_id, t.sports, t.leagues) for t in templates],
-    )
-
+    # One line per resolution, written where it resolves (#1344). The template
+    # list is configuration and is not repeated on every call.
     event_league_lower = event_league.lower() if event_league else ""
     event_sport_lower = event_sport.lower() if event_sport else ""
 
@@ -494,8 +489,10 @@ def get_subscription_template_for_event(
     for t in templates:
         if t.sports is None and t.leagues is None:
             logger.debug(
-                "[SUBSCRIPTION] Resolved template %d (default)",
+                "[SUBSCRIPTION] Resolved template %d (default) for sport=%r, league=%r",
                 t.template_id,
+                event_sport,
+                event_league,
             )
             return t.template_id
 

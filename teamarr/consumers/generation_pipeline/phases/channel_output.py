@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from teamarr.config.runtime import dry_run
+from teamarr.utilities.logging import carry_log_context
 from teamarr.utilities.xmltv import merge_xmltv_content
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -214,7 +215,7 @@ def reassign_global_channels(
     independent = None not in old_numbers and not old_numbers.intersection(new_numbers)
     if len(moves) > 1 and independent and len(new_numbers) == len(moves):
         with ThreadPoolExecutor(max_workers=8, thread_name_prefix="channel-number") as executor:
-            synced = sum(executor.map(push, moves))
+            synced = sum(executor.map(carry_log_context(push), moves))
     else:
         synced = sum(map(push, moves))
     if synced:

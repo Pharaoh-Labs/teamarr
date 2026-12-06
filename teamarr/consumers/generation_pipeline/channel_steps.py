@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from teamarr.dispatcharr.factory import DispatcharrConnection
 from teamarr.services import TeamChannelManager
+from teamarr.utilities.logging import carry_log_context
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from teamarr.consumers.generation_pipeline.models import GenerationContext
@@ -78,7 +79,8 @@ def _push_stream_orders(
         )
 
     with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="order-push") as executor:
-        futures = [executor.submit(push, plan, ids) for plan, ids in pushes]
+        carried = carry_log_context(push)
+        futures = [executor.submit(carried, plan, ids) for plan, ids in pushes]
         for future in as_completed(futures):
             done += 1
             try:

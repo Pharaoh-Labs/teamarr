@@ -121,14 +121,26 @@ Go to [Settings → Advanced](settings/advanced) → Backup & Restore. Upload a 
 
 ## Logs
 
-Teamarr writes to two log files in the `data/logs/` directory:
+Teamarr writes to three log files in the `data/logs/` directory:
 
 | File | Contents | Rotation |
 |------|----------|----------|
-| `teamarr.log` | All log messages (DEBUG and above) | 10 MB x 5 files |
-| `teamarr_errors.log` | Errors only | 10 MB x 3 files |
+| `teamarr.log` | All log messages (DEBUG and above) | 20 MB, then 50 compressed files |
+| `teamarr_info.log` | INFO and above: one summary per run and per source | 10 MB, then 20 compressed files |
+| `teamarr_errors.log` | Errors only | 10 MB, then 3 compressed files |
 
-The console log level is controlled by the `LOG_LEVEL` environment variable (default: `INFO`). File logs always capture `DEBUG` regardless of this setting.
+The console log level is controlled by the `LOG_LEVEL` environment variable (default: `INFO`). `teamarr.log` always captures `DEBUG` regardless of this setting.
+
+**Which file to read.** Start with `teamarr_info.log`: it holds what each run did, source by source, and reaches back weeks. `teamarr.log` adds the per-stream detail (how a name was classified, why an event was in or out of its window), and an install with many sources writes tens of megabytes of it per run, so it reaches back a day or two.
+
+**Rotated files are gzipped.** A full file becomes `teamarr.log.1.gz`, the one before it `teamarr.log.2.gz`, and so on. The text compresses to about a twentieth of its size, so the three logs together normally stay under 100 MB on disk. Read them with `zcat` or `zgrep`:
+
+```bash
+zgrep -h "run=127136" data/logs/teamarr.log.*.gz data/logs/teamarr.log   # one run
+zgrep -h "src=42\]" data/logs/teamarr_info.log*                          # one source
+```
+
+**Run and source on every line.** A line written during a generation run starts its message with `[run=<id>]`, and while a source is being processed with `[run=<id> src=<source id>]`. `run` is the run's id, the same one a support bundle lists in `recent-runs.json`; `src` is the source's internal id, and the source's name is on its summary lines (`[FILTER] Group '…'`) in the same block. Per-stream lines carry the Dispatcharr stream id (`id=…` or `stream_id=…`).
 
 ```bash
 # View recent logs
@@ -145,6 +157,8 @@ Use **Support bundle** in the footer to download a redacted diagnostic ZIP. Atta
 Managed event-channel records include `owner_type` (`core` or `plugin`). Plugin-owned channels also include `plugin_id`, `plugin_logical_key`, `plugin_adoption_key`, and `plugin_plan_generation`; core channels have null plugin fields. The logical key identifies the current channel, while the adoption key lets a plugin retain a channel across a rename. The bundle does not include plan payloads. Review the ZIP before sharing it: channel names, schedule metadata, and run history may still be present.
 
 From bundle schema version 4, `channels` also carries `managed_team_keyword_channels`: one row per team and exception keyword when [exception keywords are applied to team channels](epg/teams.md#exception-keywords-on-team-channels), with `dispatcharr_channel_id` null while that keyword channel is not present. Team stream membership rows carry `exception_keyword` (null = the team's main channel).
+
+From bundle schema version 5, the log excerpts are three files: `logs/teamarr_info-recent.log` (the last 1 MiB of the INFO-and-above log, which covers several recent runs), and the last 256 KiB each of `teamarr.log` and `teamarr_errors.log`.
 
 The report opens with automatic **signals** — things worth checking before reading further: Dispatcharr disabled, no enabled sources, active teams without a template, the latest generation not completing, a media server whose refresh has failed on consecutive runs (`media_server_refresh_failing`, with the server and last error as evidence), sources that matched none of their streams (`source_matching_zero`) or under half of them (`source_matching_degraded`, info), and no managed channels stored.
 

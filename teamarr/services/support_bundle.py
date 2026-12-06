@@ -24,13 +24,16 @@ from teamarr.database.stats import (
     source_matching_health,
 )
 from teamarr.services.stream_ordering import GameContext, get_stream_ordering_service
-from teamarr.utilities.logging import _get_log_dir
+from teamarr.utilities.logging import ERROR_LOG, INFO_LOG, MAIN_LOG, _get_log_dir
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 RUN_LIMIT = 100
 MATCH_DETAIL_LIMIT = 500
 CHANNEL_LIMIT = 2_000
 LOG_BYTES = 256 * 1024
+# The INFO file is the run and source summaries; this much reaches back several
+# runs on a large install, where the same bytes of teamarr.log are seconds (#1344).
+INFO_LOG_BYTES = 1024 * 1024
 REDACTED = "[REDACTED]"
 
 _SECRET_KEY = re.compile(
@@ -63,8 +66,12 @@ class SupportBundleService:
             archive.writestr("support-report.json", self._json(report))
             archive.writestr("recent-runs.json", self._json(recent_runs))
             archive.writestr("recent-run-stream-details.json", self._json(run_details))
-            for name in ("teamarr.log", "teamarr_errors.log"):
-                content = self._log_tail(name)
+            for name, limit in (
+                (INFO_LOG, INFO_LOG_BYTES),
+                (MAIN_LOG, LOG_BYTES),
+                (ERROR_LOG, LOG_BYTES),
+            ):
+                content = self._log_tail(name, limit)
                 if content is not None:
                     archive.writestr(f"logs/{name.replace('.log', '-recent.log')}", content)
         return output.getvalue()
@@ -496,11 +503,11 @@ class SupportBundleService:
             return None
         return parsed if isinstance(parsed, (dict, list)) else None
 
-    def _log_tail(self, filename: str) -> str | None:
+    def _log_tail(self, filename: str, limit: int) -> str | None:
         path = self.log_dir / filename
         try:
             with path.open("rb") as handle:
-                handle.seek(max(0, path.stat().st_size - LOG_BYTES))
+                handle.seek(max(0, path.stat().st_size - limit))
                 return self._sanitize(handle.read().decode("utf-8", errors="replace"))
         except OSError:
             return None
@@ -525,6 +532,9 @@ class SupportBundleService:
             "## Read First",
             "Read `support-report.json` first. Use `recent-runs.json` and `recent-run-stream-details.json` for run evidence.",
             "",
+            "## Logs",
+            "`logs/teamarr_info-recent.log` is INFO and above: one summary per run and per source, the place to see what recent runs did. `logs/teamarr-recent.log` is the end of the full DEBUG log, which on a large install covers only the last seconds of activity. `logs/teamarr_errors-recent.log` is errors only. A line written during a run starts its message with `[run=<id> src=<source id>]`; `run` is the id in `recent-runs.json`. A file is absent when the install has not written it.",
+            "",
             "## Signal Summary",
         ]
         if signals:
@@ -541,7 +551,7 @@ class SupportBundleService:
                 "`channels` includes core/plugin-owned event channels (with owner_type, plugin identity and adoption keys), managed-team ownership, managed-team keyword channels (`managed_team_keyword_channels`: one reservation per team and exception keyword, `dispatcharr_channel_id` null while the channel is away), and temporary membership rows (`exception_keyword` null = the team's main channel). `support-report.json` also contains summary, signals, configuration, templates, sources_and_subscriptions, generation, matching, reconciliation, environment, and collection_errors.",
                 "",
                 "## Collection Limits",
-                f"Recent runs: {RUN_LIMIT}; matched/failed stream details per run: {MATCH_DETAIL_LIMIT}; log tail per file: {LOG_BYTES} bytes.",
+                f"Recent runs: {RUN_LIMIT}; matched/failed stream details per run: {MATCH_DETAIL_LIMIT}; log tail: {INFO_LOG_BYTES} bytes of the INFO log, {LOG_BYTES} bytes of each other file.",
                 "",
                 "## Privacy and Exclusions",
                 "Stream URLs, M3U account names, credentials, tokens, raw template bodies, raw XMLTV, and provider cache payloads are excluded. JSON-typed settings (media-server lists, filters) are parsed and redacted at every depth.",

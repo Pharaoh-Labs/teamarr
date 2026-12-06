@@ -2192,6 +2192,7 @@ def classify_stream(
     feed_home_terms: list[str] | None = None,
     feed_away_terms: list[str] | None = None,
     event_league_sport: str | None = None,
+    stream_id: int | None = None,
 ) -> ClassifiedStream:
     """Classify a stream for matching strategy selection.
 
@@ -2218,6 +2219,8 @@ def classify_stream(
         event_league_sport: Dominant sport of the group's event-type leagues
             ("racing" | "tennis" | ...). Disambiguates the shared "event"
             league_event_type between the racing and tennis paths.
+        stream_id: The stream's Dispatcharr id, written on the log line only.
+            Guide text and fallback re-reads pass none.
 
     Returns:
         ClassifiedStream with category and extracted info
@@ -2277,15 +2280,22 @@ def classify_stream(
         if result is None:
             result = ctx.make(StreamCategory.PLACEHOLDER)
 
+    # The one line per classified stream (#1344): the normalizer writes none,
+    # so the date, time and zone it read are carried here.
     logger.debug(
-        "[CLASSIFY] '%s' -> %s (league=%s, sport=%s, teams=%s/%s, segment=%s)",
-        stream_name[:50],
+        "[CLASSIFY] id=%s '%s' -> %s (league=%s, sport=%s, teams=%s/%s, segment=%s, "
+        "date=%s, time=%s, tz=%s)",
+        stream_id,
+        stream_name[:60],
         result.category.value,
         result.league_hint,
         result.sport_hint,
         result.team1,
         result.team2,
         result.card_segment,
+        normalized.extracted_date,
+        normalized.extracted_time,
+        normalized.extracted_tz,
     )
 
     return result

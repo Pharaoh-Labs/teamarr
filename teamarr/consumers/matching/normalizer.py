@@ -799,16 +799,8 @@ def normalize_stream(stream_name: str) -> NormalizedStream:
     text = " ".join(text.split())
     text = text.strip()
 
-    logger.debug(
-        "[NORMALIZE] '%s' -> '%s' (date=%s, time=%s, tz=%s, prefix=%s)",
-        original[:60],
-        text[:60],
-        extracted_date,
-        extracted_time,
-        extracted_tz,
-        provider_prefix,
-    )
-
+    # No log line here (#1344): classify_stream writes one line per stream and
+    # carries the date, time and zone read above.
     return NormalizedStream(
         original=original,
         normalized=text,

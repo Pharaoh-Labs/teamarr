@@ -65,6 +65,9 @@ def test_bundle_contains_contract_and_redacts_source_data(db_path, tmp_path):
     (logs / "teamarr.log").write_text(
         "stream https://stream.example/live Private Account sb_publishable_abcdef\n"
     )
+    (logs / "teamarr_info.log").write_text(
+        "[run=7 src=1] summary https://stream.example/other Private Account\n"
+    )
     bundle = SupportBundleService(db_path, logs).create()
 
     with zipfile.ZipFile(BytesIO(bundle)) as archive:
@@ -73,8 +76,10 @@ def test_bundle_contains_contract_and_redacts_source_data(db_path, tmp_path):
             "support-report.json",
             "recent-runs.json",
             "recent-run-stream-details.json",
+            "logs/teamarr_info-recent.log",
             "logs/teamarr-recent.log",
         ]
+        assert "[run=7 src=1] summary" in archive.read("logs/teamarr_info-recent.log").decode()
         contents = "\n".join(archive.read(name).decode() for name in archive.namelist())
         report = json.loads(archive.read("support-report.json"))
 
@@ -86,7 +91,7 @@ def test_bundle_contains_contract_and_redacts_source_data(db_path, tmp_path):
     assert "secret@example.test" not in contents
     assert report["channels"]["managed_team_channels"][0]["dispatcharr_channel_id"] == 42
     assert report["channels"]["managed_team_channel_streams"][0]["event_id"] == "event-2"
-    assert report["schema_version"] == 4
+    assert report["schema_version"] == 5
     assert report["channels"]["managed_team_keyword_channels"] == []
     assert report["channels"]["total"] == 2
     assert report["channels"]["channels"][0]["owner_type"] == "core"

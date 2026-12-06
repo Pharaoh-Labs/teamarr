@@ -84,14 +84,26 @@ Controls for the Supabase provider (Supabase-backed leagues such as the Canadian
 
 ## Logging
 
-Teamarr writes to two rotating log files:
+Teamarr writes to three rotating log files:
 
 | File | Contents | Rotation |
 |------|----------|----------|
-| `teamarr.log` | All log messages (DEBUG and above) | 10 MB x 5 files |
-| `teamarr_errors.log` | Errors only | 10 MB x 3 files |
+| `teamarr.log` | All log messages (DEBUG and above) | 20 MB, then 50 compressed files |
+| `teamarr_info.log` | INFO and above: one summary per run and per source | 10 MB, then 20 compressed files |
+| `teamarr_errors.log` | Errors only | 10 MB, then 3 compressed files |
 
-The console log level is controlled by the `LOG_LEVEL` environment variable (default: `INFO`). File logs always capture `DEBUG` regardless of this setting.
+The console log level is controlled by the `LOG_LEVEL` environment variable (default: `INFO`). `teamarr.log` always captures `DEBUG` regardless of this setting.
+
+**Which file to read.** Start with `teamarr_info.log`: it holds what each run did, source by source, and reaches back weeks. `teamarr.log` adds the per-stream detail (how a name was classified, why an event was in or out of its window), and an install with many sources writes tens of megabytes of it per run, so it reaches back a day or two.
+
+**Rotated files are gzipped.** A full file becomes `teamarr.log.1.gz`, the one before it `teamarr.log.2.gz`, and so on. The text compresses to about a twentieth of its size, so the three logs together normally stay under 100 MB on disk. Read them with `zcat` or `zgrep`:
+
+```bash
+zgrep -h "run=127136" data/logs/teamarr.log.*.gz data/logs/teamarr.log   # one run
+zgrep -h "src=42\]" data/logs/teamarr_info.log*                          # one source
+```
+
+**Run and source on every line.** A line written during a generation run starts its message with `[run=<id>]`, and while a source is being processed with `[run=<id> src=<source id>]`. `run` is the run's id, the same one a support bundle lists in `recent-runs.json`; `src` is the source's internal id, and the source's name is on its summary lines (`[FILTER] Group '…'`) in the same block. Per-stream lines carry the Dispatcharr stream id (`id=…` or `stream_id=…`).
 
 ### Log Directory Detection
 

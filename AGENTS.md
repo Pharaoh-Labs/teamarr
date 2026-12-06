@@ -10,6 +10,8 @@ Support-bundle v2 adds `owner_type` and the nullable plugin identity/adoption fi
 
 Support-bundle v4 (#1289) adds `channels.managed_team_keyword_channels` (a managed team's keyword channel reservations: team id, keyword label, tvg-id, number, Dispatcharr id and uuid, sync state; no stream or account data), and team membership rows carry `exception_keyword`. A reader of older bundles must treat the key as optional.
 
+Support-bundle v5 (#1344) adds `logs/teamarr_info-recent.log`, the last 1 MiB of the INFO-and-above log (run and source summaries), ahead of the 256 KiB tails of `teamarr.log` and `teamarr_errors.log`; it passes through `_sanitize` like the others. A reader of older bundles must treat the file as optional.
+
 > **Architecture in one line:** Issues live in a local Dolt database
 > (`.beads/dolt/`); cross-machine sync uses `bd dolt push/pull` (a
 > git-compatible protocol), stored under `refs/dolt/data` on your git
