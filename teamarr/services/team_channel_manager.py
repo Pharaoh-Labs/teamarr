@@ -680,6 +680,7 @@ class TeamChannelManager:
             ).fetchone()
             pre_buffer = buffers["epg_stream_pre_buffer_minutes"] if buffers else 60
             post_buffer = buffers["epg_stream_post_buffer_minutes"] if buffers else 60
+            route_keyword = self._keyword_router(conn)
             memberships = []
             for matched in matched_streams:
                 event = matched.get("event")
@@ -694,6 +695,14 @@ class TeamChannelManager:
                 provider = str(getattr(event, "provider", None) or "")
                 league = getattr(event, "league", None)
                 sides = (getattr(event, "home_team", None), getattr(event, "away_team", None))
+                exception_keyword = None
+                if route_keyword is not None:
+                    label, behavior = route_keyword(matched)
+                    if behavior == "ignore":
+                        result["ignored"] = result.get("ignored", 0) + 1
+                        continue
+                    if behavior == "separate":
+                        exception_keyword = label
                 attach_at, detach_at = compute_stream_window(
                     matched.get("epg_program_start"),
                     matched.get("epg_program_end"),
@@ -750,6 +759,7 @@ class TeamChannelManager:
                                 "event_start": event_start,
                                 "attach_at": attach_at,
                                 "detach_at": detach_at,
+                                "exception_keyword": exception_keyword,
                             }
                         )
             reconcile_groups = self._reconcile_groups(conn, completed_group_ids)
@@ -759,6 +769,58 @@ class TeamChannelManager:
             )
             result["memberships"] = len(memberships)
         return result
+
+    @staticmethod
+    def _keyword_router(conn):
+        """The exception keyword check for team channels, or None when off (#1289).
+
+        The list and the matching are the event channels' own: the global
+        keywords with the event league's race feeds ahead of them
+        (``get_keywords_for_league``), read through ``check_exception_keyword``
+        with the same evidence — stream name, guide programme, M3U group,
+        the source that matched it. Returns ``(label, behavior)`` per matched
+        stream. A database without the setting column reads as off.
+        """
+        import sqlite3
+
+        try:
+            row = conn.execute(
+                "SELECT managed_team_channel_exception_keywords FROM settings WHERE id = 1"
+            ).fetchone()
+        except sqlite3.OperationalError:
+            return None
+        if not row or not row[0]:
+            return None
+        from teamarr.database.channels import (
+            check_exception_keyword,
+            event_identity_text,
+            get_exception_keywords,
+            get_keywords_for_league,
+        )
+
+        base = get_exception_keywords(conn)
+        by_league: dict[str | None, list] = {}
+
+        def route(matched: dict) -> tuple[str | None, str | None]:
+            event = matched["event"]
+            stream = matched.get("stream") or {}
+            league = getattr(event, "league", None)
+            if league not in by_league:
+                by_league[league] = (
+                    get_keywords_for_league(conn, league, base) if league else base
+                )
+            return check_exception_keyword(
+                stream.get("name") or "",
+                by_league[league],
+                event_identity_text(event),
+                matched.get("epg_program_title"),
+                stream_id=stream.get("id"),
+                m3u_group_id=stream.get("m3u_group_id"),
+                m3u_group_name=stream.get("m3u_group_name"),
+                event_group_id=matched.get("source_group_id"),
+            )
+
+        return route
 
     # ------------------------------------------------------------------
     # Recordings (#729)
