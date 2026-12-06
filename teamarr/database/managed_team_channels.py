@@ -147,7 +147,8 @@ def list_recording_targets(conn: Connection) -> list[dict]:
     A team qualifies when it is active, has a managed team channel that exists
     in Dispatcharr and has recording switched on. A game qualifies when at
     least one stream is attached to that channel for it — a recording of a
-    channel with no stream captures nothing.
+    channel with no stream captures nothing. Streams routed to a keyword
+    channel (#1289) do not count: recordings stay on the main channel.
     """
     rows = conn.execute(
         """
@@ -162,6 +163,7 @@ def list_recording_targets(conn: Connection) -> list[dict]:
           AND COALESCE(t.active, 1) = 1
           AND mtc.dispatcharr_channel_id IS NOT NULL
           AND s.removed_at IS NULL
+          AND s.exception_keyword IS NULL
           AND s.event_start IS NOT NULL
         GROUP BY t.id, s.event_id, s.event_provider
         ORDER BY event_start

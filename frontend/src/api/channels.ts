@@ -4,6 +4,8 @@ export interface ManagedChannel {
   id: number
   channel_type: "event" | "team"
   team_id: number | null
+  // A team's keyword channel (#1289): the keyword label
+  exception_keyword?: string | null
   event_epg_group_id: number | null // Source group (provenance, not ownership)
   event_id: string
   event_provider: string

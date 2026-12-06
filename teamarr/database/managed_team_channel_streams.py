@@ -26,14 +26,24 @@ _SELECTED_EVENT = """
 
 
 def get_assigned_team_streams(
-    conn: Connection, team_id: int, now: datetime | None = None
+    conn: Connection,
+    team_id: int,
+    now: datetime | None = None,
+    *,
+    exception_keyword: str | None = None,
 ) -> list[dict]:
-    """Return the active channel membership for one selected event, deduplicated."""
+    """Return the active channel membership for one selected event, deduplicated.
+
+    ``exception_keyword`` picks the channel (#1289): None is the team's main
+    channel, a label is that keyword channel. Each channel selects its own
+    event from its own rows.
+    """
     timestamp = (now or datetime.now(UTC)).strftime("%Y-%m-%d %H:%M:%S")
     rows = conn.execute(
         f"""WITH active_streams AS (
                SELECT * FROM managed_team_channel_streams
                WHERE team_id = ? AND removed_at IS NULL
+                 AND exception_keyword IS ?
                  AND (attach_at IS NULL OR attach_at = '' OR attach_at <= ?)
                  AND (detach_at IS NULL OR detach_at > ?)
            ), selected_event AS ({_SELECTED_EVENT}
@@ -48,7 +58,7 @@ def get_assigned_team_streams(
            )
            SELECT * FROM ranked_streams WHERE stream_rank = 1
            ORDER BY priority, id""",
-        (team_id, timestamp, timestamp),
+        (team_id, exception_keyword, timestamp, timestamp),
     ).fetchall()
     return [dict(row) for row in rows]
 
@@ -126,8 +136,9 @@ def reconcile_team_streams(
                    team_id, dispatcharr_stream_id, event_id, event_provider,
                    source_group_id, stream_name, m3u_account_name, match_method,
                    match_type, feed_team_id, feed_side, dispatcharr_channel_group,
-                   dispatcharr_source_channel_id, priority, event_start, attach_at, detach_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   dispatcharr_source_channel_id, priority, event_start, attach_at, detach_at,
+                   exception_keyword
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(team_id, dispatcharr_stream_id, event_id, event_provider,
                             source_group_id, attach_at) DO UPDATE SET
                     stream_name = excluded.stream_name,
@@ -141,6 +152,7 @@ def reconcile_team_streams(
                     priority = excluded.priority,
                     event_start = excluded.event_start,
                     detach_at = excluded.detach_at,
+                    exception_keyword = excluded.exception_keyword,
                    removed_at = NULL,
                    remove_reason = NULL,
                    updated_at = CURRENT_TIMESTAMP""",
@@ -162,6 +174,7 @@ def reconcile_team_streams(
                 item.get("event_start"),
                 item.get("attach_at") or "",
                 item.get("detach_at"),
+                item.get("exception_keyword"),
             ),
         )
 
@@ -195,9 +208,20 @@ def remove_team_stream_by_user(
     programme slot), so no sibling row keeps it on the channel. Returns the
     ids of the rows removed (empty = the stream is not on the channel).
     """
+    # The stream may be on the main channel or on one of the team's keyword
+    # channels (#1289); each shows its own game.
+    labels = [
+        row[0]
+        for row in conn.execute(
+            "SELECT DISTINCT exception_keyword FROM managed_team_channel_streams "
+            "WHERE team_id = ? AND removed_at IS NULL AND exception_keyword IS NOT NULL",
+            (team_id,),
+        )
+    ]
     current = [
         row
-        for row in get_assigned_team_streams(conn, team_id, now)
+        for label in (None, *labels)
+        for row in get_assigned_team_streams(conn, team_id, now, exception_keyword=label)
         if row["dispatcharr_stream_id"] == dispatcharr_stream_id
     ]
     if not current:
@@ -293,12 +317,17 @@ def active_stream_ids(
     now: datetime | None = None,
     *,
     max_streams: int | None = None,
+    exception_keyword: str | None = None,
 ) -> list[int]:
     """Return streams for one active event, preserving that event's priority order.
 
-    The stream limit (#1170) applies: the best N by priority. A team channel
-    has no live pin and no keyword streams, so nothing is outside the count.
-    ``max_streams`` None reads the setting; 0 returns the unlimited list.
+    ``exception_keyword`` picks the channel (#1289): None is the team's main
+    channel, which never carries a stream routed to a keyword channel; a
+    label is that keyword channel. The stream limit (#1170) applies to each
+    channel on its own: the best N by priority. A team channel has no live
+    pin, and a keyword channel holds only its keyword's streams, so nothing
+    is outside the count. ``max_streams`` None reads the setting; 0 returns
+    the unlimited list.
     """
     now = now or datetime.now(UTC)
     timestamp = now.strftime("%Y-%m-%d %H:%M:%S")
@@ -306,6 +335,7 @@ def active_stream_ids(
         f"""WITH active_streams AS (
                SELECT * FROM managed_team_channel_streams
                WHERE team_id = ? AND removed_at IS NULL
+                 AND exception_keyword IS ?
                  AND (attach_at IS NULL OR attach_at = '' OR attach_at <= ?)
                  AND (detach_at IS NULL OR detach_at > ?)
            ), selected_event AS ({_SELECTED_EVENT}
@@ -315,7 +345,7 @@ def active_stream_ids(
                SELECT event_id, event_provider FROM selected_event
            )
            ORDER BY priority, id""",
-        (team_id, timestamp, timestamp),
+        (team_id, exception_keyword, timestamp, timestamp),
     ).fetchall()
     from teamarr.database.channels.streams import max_streams_per_channel
 

@@ -110,9 +110,9 @@ def test_support_bundle_exports_the_live_assignments(db_path, tmp_path):
         report = json.loads(archive.read("support-report.json"))
         guide = archive.read("AGENTS.md").decode()
 
-    assert SCHEMA_VERSION == 3 and report["schema_version"] == 3
+    assert SCHEMA_VERSION >= 3 and report["schema_version"] == SCHEMA_VERSION
     section = report["sources_and_subscriptions"]
     assert "source_template_mappings" not in section
     assert [row["template_id"] for row in section["template_assignments"]] == [template]
     assert report.get("collection_errors", []) == []
-    assert "bundle_schema_version: 3" in guide
+    assert f"bundle_schema_version: {SCHEMA_VERSION}" in guide

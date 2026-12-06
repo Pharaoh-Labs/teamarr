@@ -79,7 +79,8 @@ function eventSummary(
   leagueLabel: string | null
 ): { text: string; title: string } {
   if (channel.channel_type === "team") {
-    return { text: "Persistent team channel", title: "Persistent team channel" }
+    const text = channel.exception_keyword ? "Team keyword channel" : "Persistent team channel"
+    return { text, title: text }
   }
   const fullMatchup =
     channel.home_team || channel.away_team

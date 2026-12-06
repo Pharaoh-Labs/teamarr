@@ -12,6 +12,7 @@ game- and stats-backed variables resolve empty, exactly as they do in any
 other gameless context.
 """
 
+import re
 from collections.abc import Mapping
 from dataclasses import asdict, is_dataclass
 from sqlite3 import Connection
@@ -76,14 +77,42 @@ def team_channel_context(conn: Connection, team: Any) -> "TemplateContext":
     )
 
 
-def resolve_team_channel_name(conn: Connection, team: Any, name_template: str | None) -> str:
-    """The team channel's name; the team name when the template sets none."""
+_KEYWORD_PLACEHOLDER = "{exception_keyword}"
+# What an empty {exception_keyword} leaves behind on the main channel:
+# "Lions ()" , "Lions - " , "Lions | ".
+_EMPTY_BRACKETS = re.compile(r"\(\s*\)|\[\s*\]")
+_DANGLING_SEPARATOR = re.compile(r"^[\s\-|:·]+|[\s\-|:·]+$")
+
+
+def resolve_team_channel_name(
+    conn: Connection,
+    team: Any,
+    name_template: str | None,
+    exception_keyword: str | None = None,
+) -> str:
+    """The team channel's name; the team name when the template sets none.
+
+    ``exception_keyword`` names one of the team's keyword channels (#1289).
+    A template that carries ``{exception_keyword}`` places the label itself;
+    otherwise the label is appended in brackets ("Detroit Lions (Spanish)").
+    On the main channel the placeholder resolves empty and the brackets or
+    separator around it go with it.
+    """
     from teamarr.templates.resolver import TemplateResolver
 
     row = _fields(team)
+    label = (exception_keyword or "").strip()
     if not name_template:
-        return row["team_name"]
-    return TemplateResolver().resolve(name_template, team_channel_context(conn, row))
+        return f"{row['team_name']} ({label})" if label else row["team_name"]
+    placed = _KEYWORD_PLACEHOLDER in name_template
+    if placed:
+        name_template = name_template.replace(_KEYWORD_PLACEHOLDER, label)
+    name = TemplateResolver().resolve(name_template, team_channel_context(conn, row))
+    if placed and not label:
+        name = _DANGLING_SEPARATOR.sub("", " ".join(_EMPTY_BRACKETS.sub("", name).split()))
+    if label and not placed:
+        name = f"{name} ({label})"
+    return name or row["team_name"]
 
 
 def resolve_team_channel_logo(

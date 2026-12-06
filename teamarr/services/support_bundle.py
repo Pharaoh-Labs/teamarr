@@ -26,7 +26,7 @@ from teamarr.database.stats import (
 from teamarr.services.stream_ordering import GameContext, get_stream_ordering_service
 from teamarr.utilities.logging import _get_log_dir
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 RUN_LIMIT = 100
 MATCH_DETAIL_LIMIT = 500
 CHANNEL_LIMIT = 2_000
@@ -237,6 +237,9 @@ class SupportBundleService:
         stream_rows = self._query(conn, "managed_channel_streams", errors)
         team_channels = self._query(conn, "managed_team_channels", errors)
         team_streams = self._query(conn, "managed_team_channel_streams", errors)
+        # v4 (#1289): a team's keyword channels. Label, tvg-id, number and
+        # sync state only; the table holds no stream or account data.
+        team_keyword_channels = self._query(conn, "managed_team_keyword_channels", errors)
         groups = {
             row["id"]: row.get("name") for row in self._query(conn, "event_epg_groups", errors)
         }
@@ -282,6 +285,7 @@ class SupportBundleService:
             "total": len(channels),
             "channels": channel_entries,
             "managed_team_channels": team_channels,
+            "managed_team_keyword_channels": team_keyword_channels,
             "managed_team_channel_streams": team_streams,
         }
 
@@ -534,7 +538,7 @@ class SupportBundleService:
             [
                 "",
                 "## Report Layout",
-                "`channels` includes core/plugin-owned event channels (with owner_type, plugin identity and adoption keys), managed-team ownership, and temporary membership rows. `support-report.json` also contains summary, signals, configuration, templates, sources_and_subscriptions, generation, matching, reconciliation, environment, and collection_errors.",
+                "`channels` includes core/plugin-owned event channels (with owner_type, plugin identity and adoption keys), managed-team ownership, managed-team keyword channels (`managed_team_keyword_channels`: one reservation per team and exception keyword, `dispatcharr_channel_id` null while the channel is away), and temporary membership rows (`exception_keyword` null = the team's main channel). `support-report.json` also contains summary, signals, configuration, templates, sources_and_subscriptions, generation, matching, reconciliation, environment, and collection_errors.",
                 "",
                 "## Collection Limits",
                 f"Recent runs: {RUN_LIMIT}; matched/failed stream details per run: {MATCH_DETAIL_LIMIT}; log tail per file: {LOG_BYTES} bytes.",

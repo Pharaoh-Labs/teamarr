@@ -8,6 +8,8 @@ When changing support-bundle schemas, archive layout, collection limits, redacti
 
 Support-bundle v2 adds `owner_type` and the nullable plugin identity/adoption fields to each bounded managed event-channel row. Keep those fields redacted through `_sanitize`; never include plan payloads or stream URLs to explain ownership.
 
+Support-bundle v4 (#1289) adds `channels.managed_team_keyword_channels` (a managed team's keyword channel reservations: team id, keyword label, tvg-id, number, Dispatcharr id and uuid, sync state; no stream or account data), and team membership rows carry `exception_keyword`. A reader of older bundles must treat the key as optional.
+
 > **Architecture in one line:** Issues live in a local Dolt database
 > (`.beads/dolt/`); cross-machine sync uses `bd dolt push/pull` (a
 > git-compatible protocol), stored under `refs/dolt/data` on your git

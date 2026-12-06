@@ -111,7 +111,7 @@ def conn():
             dispatcharr_channel_group TEXT, dispatcharr_source_channel_id INTEGER,
             priority INTEGER DEFAULT 999,
             event_start TEXT, attach_at TEXT, detach_at TEXT, removed_at TEXT,
-            created_at TEXT, updated_at TEXT
+            exception_keyword TEXT, created_at TEXT, updated_at TEXT
         );
         """
     )

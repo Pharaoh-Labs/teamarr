@@ -61,6 +61,12 @@ def managed_channel_ids(db_factory: Any, *, strict: bool = False) -> set[int]:
                             "WHERE dispatcharr_channel_id IS NOT NULL"
                         )
                     )
+                    # A team's keyword channels are output too (#1289).
+                    from teamarr.database.managed_team_keyword_channels import (
+                        present_keyword_channel_ids,
+                    )
+
+                    ids.update(present_keyword_channel_ids(conn))
             return ids
     except Exception as e:
         logger.warning("[CHANNEL_SOURCE] Failed to load managed channel ids: %s", e)

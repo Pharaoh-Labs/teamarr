@@ -41,6 +41,10 @@ class DispatcharrSettings:
     # has one (#933). Off by default: that table was written for event
     # channels, and following it moved existing team channels on upgrade (#940).
     managed_team_channel_league_groups: bool = False
+    # Apply exception keywords to managed team channels (#1289). Off by
+    # default: on, an Ignore keyword's stream is not attached and a Separate
+    # keyword's stream goes to that team's keyword channel.
+    managed_team_channel_exception_keywords: bool = False
     # When True, call Dispatcharr's /api/channels/logos/cleanup/ after generation
     # This removes ALL unused logos in Dispatcharr, not just ones Teamarr uploaded
     cleanup_unused_logos: bool = False
