@@ -904,7 +904,9 @@ def _split_sub_channels(
         family_subs: list[tuple[dict, int]] = []
         for ch in candidates:
             position = position_of(ch)
-            if ch is parent or position in taken or lane_id(ch) != parent_lane:
+            if position is None or ch is parent or position in taken:
+                continue
+            if lane_id(ch) != parent_lane:
                 continue
             taken.add(position)
             family_subs.append((ch, position))
