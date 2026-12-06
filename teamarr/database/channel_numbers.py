@@ -295,8 +295,14 @@ def get_next_channel_number(
     season_type: str | None = None,
     segment: str | None = None,
     exception_keyword: str | None = None,
-) -> int | None:
+    event_id: str | None = None,
+    feed_team_id: str | None = None,
+) -> int | str | None:
     """Get the next available channel number for a new channel.
+
+    With keyword sub-channels on (#1290) and ``event_id`` given, a keyword
+    channel whose main channel already has a number gets that number plus its
+    decimal (``'5012.1'``) and no slot is taken.
 
     Resolves the channel's lane (a pinned block for its team / league / sport,
     else the global range — #333) and returns the first free number from that
@@ -327,6 +333,24 @@ def get_next_channel_number(
         exception_keyword=exception_keyword,
         channel_kind="event",
     )
+
+    if exception_keyword and event_id and keyword_sub_channels_enabled(conn, "event"):
+        main_lane = resolver.resolve(
+            sport,
+            league,
+            home_team,
+            away_team,
+            season_type,
+            segment=segment,
+            exception_keyword=None,
+            channel_kind="event",
+        )
+        if main_lane.id == lane.id:
+            sub_number = _new_sub_channel_number(
+                conn, event_id, feed_team_id, exception_keyword, league
+            )
+            if sub_number is not None:
+                return sub_number
 
     used_set = _get_all_used_channels(conn)
     if external_occupied:
@@ -455,9 +479,15 @@ def get_all_channels_sorted(conn: Connection) -> list[dict]:
         if _table_has_column(conn, "managed_channels", "plugin_id")
         else ""
     )
+    feed_col = (
+        "mc.feed_team_id"
+        if _table_has_column(conn, "managed_channels", "feed_team_id")
+        else "NULL AS feed_team_id"
+    )
     cursor = conn.execute(f"""
         SELECT
             mc.id,
+            {feed_col},
             mc.dispatcharr_channel_id,
             mc.channel_number,
             {locked_col},
@@ -501,6 +531,7 @@ def get_all_channels_sorted(conn: Connection) -> list[dict]:
                 "created_at": row["created_at"],
                 "season_type": row["season_type"],
                 "segment": row["segment"],
+                "feed_team_id": row["feed_team_id"],
             }
         )
 
@@ -630,10 +661,8 @@ def reassign_all_channels(
     resolver = LaneResolver.load(conn, _default_lane(conn))
     lanes = resolver.lanes()
 
-    # Partition the globally sorted list by lane, preserving sort order within each.
-    by_lane: dict[int | None, list[dict]] = {lane.id: [] for lane in lanes}
-    for ch in sorted_channels:
-        lane = resolver.resolve(
+    def lane_of(ch: dict):
+        return resolver.resolve(
             ch.get("sport"),
             ch.get("league"),
             ch.get("home_team"),
@@ -643,7 +672,23 @@ def reassign_all_channels(
             exception_keyword=ch.get("exception_keyword"),
             channel_kind="event",
         )
-        by_lane[lane.id].append(ch)
+
+    # (#1290) Keyword channels placed as sub-channels take no slot: they leave
+    # the list here and get their main channel's number plus a decimal below.
+    sub_channels: list[tuple[dict, dict, int]] = []
+    handed_over: list[dict] = []
+    if keyword_sub_channels_enabled(conn, "event"):
+        sorted_channels, sub_channels, handed_over = _split_sub_channels(
+            conn,
+            sorted_channels,
+            lambda ch: lane_of(ch).id,
+            hand_over=smode in ("gap", "strict"),
+        )
+
+    # Partition the globally sorted list by lane, preserving sort order within each.
+    by_lane: dict[int | None, list[dict]] = {lane.id: [] for lane in lanes}
+    for ch in sorted_channels:
+        by_lane[lane_of(ch).id].append(ch)
 
     sticky = smode in ("gap", "strict")
     used: set[int] = set(ext)
@@ -686,6 +731,9 @@ def reassign_all_channels(
     if sticky and force_reset:
         _mark_channel_reset(conn)
 
+    totals["drift_details"].extend(handed_over)
+    _merge(totals, _number_sub_channels(conn, sub_channels))
+
     if len(lanes) > 1:
         logger.info(
             "[CHANNEL_SORT] Lanes: %d pinned + default; %d channels processed, %d moved",
@@ -694,6 +742,246 @@ def reassign_all_channels(
             totals["channels_moved"],
         )
     return totals
+
+
+def keyword_sub_channels_enabled(conn: Connection, kind: str) -> bool:
+    """Whether keyword channels of ``kind`` ('event' or 'team') are sub-channels (#1290)."""
+    try:
+        row = conn.execute(
+            f"SELECT keyword_sub_channels_{kind} AS on_ FROM settings WHERE id = 1"
+        ).fetchone()
+    except sqlite3.OperationalError:
+        return False
+    return bool(row and row["on_"])
+
+
+def sub_channel_positions(conn: Connection) -> dict[str, int]:
+    """Keyword label (lowercased) to its decimal, from the Exception Keywords list order.
+
+    The first keyword that makes its own channel (Sub-Consolidate or Separate,
+    never Ignore) is ``.1``, the second ``.2``.
+    A disabled keyword keeps its place, so switching one off does not move the
+    others. Only nine fit in one decimal digit (``.10`` is ``.1``): a keyword
+    past the ninth has no entry and its channel keeps a whole number. Race
+    feeds are not in this list and are never sub-channels.
+    """
+    from teamarr.database.exception_keywords import get_all_keywords
+    from teamarr.utilities.channel_numbers import MAX_SUB_CHANNEL
+
+    try:
+        keywords = get_all_keywords(conn, include_disabled=True)
+    except sqlite3.OperationalError:
+        return {}
+    positions: dict[str, int] = {}
+    for keyword in keywords:
+        label = (keyword.label or "").strip().lower()
+        if keyword.behavior == "ignore" or not label or label in positions:
+            continue
+        if len(positions) >= MAX_SUB_CHANNEL:
+            break
+        positions[label] = len(positions) + 1
+    return positions
+
+
+def _race_feed_labels(conn: Connection, league: str | None, cache: dict) -> set[str]:
+    key = (league or "").lower()
+    if key not in cache:
+        try:
+            from teamarr.database.race_feeds import race_feed_keywords
+
+            cache[key] = {(k.label or "").strip().lower() for k in race_feed_keywords(conn, league)}
+        except sqlite3.OperationalError:
+            cache[key] = set()
+    return cache[key]
+
+
+def _new_sub_channel_number(
+    conn: Connection,
+    event_id: str,
+    feed_team_id: str | None,
+    exception_keyword: str,
+    league: str | None,
+) -> str | None:
+    """The decimal number for a keyword channel about to be created, or None.
+
+    None when the keyword has no decimal, the event has no numbered main
+    channel yet, or another channel of the event already holds that decimal;
+    the caller then takes a whole number and the numbering pass settles it.
+    """
+    from teamarr.utilities.channel_numbers import (
+        format_channel_number,
+        sub_channel_number,
+        whole_channel_number,
+    )
+
+    label = exception_keyword.strip().lower()
+    position = sub_channel_positions(conn).get(label)
+    if position is None or label in _race_feed_labels(conn, league, {}):
+        return None
+    try:
+        rows = conn.execute(
+            """SELECT channel_number, exception_keyword FROM managed_channels
+               WHERE event_id = ? AND IFNULL(feed_team_id, '') = ?
+                 AND deleted_at IS NULL
+               ORDER BY created_at, id""",
+            (event_id, str(feed_team_id or "")),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return None
+    parent = next(
+        (
+            whole_channel_number(row["channel_number"])
+            for row in rows
+            if not (row["exception_keyword"] or "").strip()
+            and whole_channel_number(row["channel_number"]) is not None
+        ),
+        None,
+    )
+    if parent is None:
+        return None
+    target = sub_channel_number(parent, position)
+    if any(format_channel_number(row["channel_number"]) == target for row in rows):
+        return None
+    return target
+
+
+def _split_sub_channels(
+    conn: Connection, channels: list[dict], lane_id, *, hand_over: bool = False
+) -> tuple[list[dict], list[tuple[dict, dict, int]], list[dict]]:
+    """Take the keyword channels that are sub-channels out of the placement list.
+
+    Returns the channels still to be placed, ``(parent, channel, position)``
+    for each sub-channel, and drift entries for whole numbers handed from a
+    keyword channel to its main channel.
+
+    A keyword channel is a sub-channel of the channel for the same event and
+    the same feed that has no keyword. Home and away feed channels are their
+    own parents, never sub-channels. With no such channel, the keyword channel
+    seen first (the oldest) holds the whole number and the others sit under
+    it; when the main channel appears it takes that whole number and the
+    keyword channel moves to its decimal. ``hand_over`` (the sticky modes)
+    writes that number to the main channel before placement, so it is not
+    given a new one; Compact renumbers everything in order and needs no help.
+
+    Not a sub-channel, and placed like any other channel: a race feed, a
+    keyword past the ninth, a second channel for the same keyword under one
+    parent, and a keyword channel a pinned block sends to a different range
+    than its parent (the block is the user's statement of where it goes).
+    """
+    from teamarr.utilities.channel_numbers import whole_channel_number
+
+    positions = sub_channel_positions(conn)
+    if not positions:
+        return channels, [], []
+
+    race_cache: dict = {}
+    families: dict[tuple[str, str], list[dict]] = {}
+    for ch in channels:
+        if ch.get("event_id"):
+            key = (str(ch["event_id"]), str(ch.get("feed_team_id") or ""))
+            families.setdefault(key, []).append(ch)
+
+    def age(ch: dict) -> tuple:
+        return (str(ch.get("created_at") or ""), ch["id"])
+
+    def position_of(ch: dict) -> int | None:
+        label = (ch.get("exception_keyword") or "").strip().lower()
+        if not label or label in _race_feed_labels(conn, ch.get("league"), race_cache):
+            return None
+        return positions.get(label)
+
+    subs: list[tuple[dict, dict, int]] = []
+    handed_over: list[dict] = []
+    removed: set[int] = set()
+    for family in families.values():
+        mains = [ch for ch in family if not (ch.get("exception_keyword") or "").strip()]
+        candidates = sorted((ch for ch in family if position_of(ch)), key=age)
+        if not candidates:
+            continue
+        parent = min(mains, key=age) if mains else candidates[0]
+        parent_lane = lane_id(parent)
+        taken: set[int] = set()
+        family_subs: list[tuple[dict, int]] = []
+        for ch in candidates:
+            position = position_of(ch)
+            if position is None or ch is parent or position in taken:
+                continue
+            if lane_id(ch) != parent_lane:
+                continue
+            taken.add(position)
+            family_subs.append((ch, position))
+
+        # The main channel arrived after a keyword channel was holding the
+        # whole number: it takes that number rather than a new one.
+        if hand_over and mains and whole_channel_number(parent.get("channel_number")) is None:
+            for ch, _position in family_subs:
+                held = whole_channel_number(ch.get("channel_number"))
+                if held is None:
+                    continue
+                conn.execute(_SET_NUMBER_LOCKED_SQL, (str(held), parent["id"]))
+                parent["channel_number"] = str(held)
+                parent["channel_number_locked"] = 1
+                handed_over.append(
+                    {
+                        "channel_id": parent["id"],
+                        "dispatcharr_channel_id": parent["dispatcharr_channel_id"],
+                        "channel_name": parent["channel_name"],
+                        "old_number": None,
+                        "new_number": held,
+                    }
+                )
+                break
+
+        for ch, position in family_subs:
+            subs.append((parent, ch, position))
+            removed.add(ch["id"])
+
+    if not removed:
+        return channels, [], handed_over
+    return [ch for ch in channels if ch["id"] not in removed], subs, handed_over
+
+
+def _number_sub_channels(conn: Connection, subs: list[tuple[dict, dict, int]]) -> dict:
+    """Give each sub-channel its parent's placed number plus its decimal."""
+    from teamarr.utilities.channel_numbers import (
+        format_channel_number,
+        sub_channel_number,
+        whole_channel_number,
+        wire_channel_number,
+    )
+
+    result = {"channels_processed": 0, "channels_moved": 0, "drift_details": []}
+    for parent, ch, position in subs:
+        row = conn.execute(
+            "SELECT channel_number FROM managed_channels WHERE id = ?", (parent["id"],)
+        ).fetchone()
+        parent_number = whole_channel_number(row["channel_number"] if row else None)
+        result["channels_processed"] += 1
+        if parent_number is None:
+            continue  # the parent did not fit in its range this run
+        target = sub_channel_number(parent_number, position)
+        current = format_channel_number(ch["channel_number"])
+        if current == target:
+            continue
+        # The lock flag is the allocator's and is left alone: a sub-channel is
+        # never placed, and Compact does not lock.
+        conn.execute(
+            "UPDATE managed_channels SET channel_number = ? WHERE id = ?", (target, ch["id"])
+        )
+        result["channels_moved"] += 1
+        result["drift_details"].append(
+            {
+                "channel_id": ch["id"],
+                "dispatcharr_channel_id": ch["dispatcharr_channel_id"],
+                "channel_name": ch["channel_name"],
+                "old_number": wire_channel_number(current),
+                "new_number": wire_channel_number(target),
+            }
+        )
+        logger.debug(
+            "[CHANNEL_NUM] '%s' sub-channel #%s → #%s", ch["channel_name"], current, target
+        )
+    return result
 
 
 def _merge(totals: dict, result: dict) -> None:

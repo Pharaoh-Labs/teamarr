@@ -257,6 +257,10 @@ class KeywordOrderingEnforcer:
               AND k.exception_keyword IS NOT NULL
               AND k.exception_keyword != ''
               AND CAST(k.channel_number AS INTEGER) < CAST(m.channel_number AS INTEGER)
+              -- A sub-channel (5012.1, #1290) is numbered from its main channel
+              -- by the numbering pass and has no whole number to swap.
+              AND k.channel_number NOT LIKE '%.%'
+              AND m.channel_number NOT LIKE '%.%'
             """
         )
 

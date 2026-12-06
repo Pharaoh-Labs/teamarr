@@ -20,6 +20,7 @@ from teamarr.plex.client import (
     guide_path_from_lineup,
     is_complete_xmltv,
 )
+from teamarr.utilities.channel_numbers import format_channel_number
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from teamarr.consumers.generation_pipeline.models import GenerationContext
@@ -369,10 +370,9 @@ def _plex_desired_channels(conn: Any, profile_id: int | str | None, label: str) 
             row["channel_profile_ids"], profile_id
         ):
             continue
-        try:
-            keys.add(str(int(float(row["channel_number"]))))
-        except (TypeError, ValueError):
-            continue
+        key = format_channel_number(row["channel_number"])
+        if key is not None:
+            keys.add(key)
 
     if not _team_channels_in_profile(conn, profile_id):
         return keys
@@ -385,10 +385,9 @@ def _plex_desired_channels(conn: Any, profile_id: int | str | None, label: str) 
              AND mtc.dispatcharr_channel_id IS NOT NULL
              AND mtc.channel_number IS NOT NULL"""
     ).fetchall():
-        try:
-            keys.add(str(int(float(row["channel_number"]))))
-        except (TypeError, ValueError):
-            continue
+        key = format_channel_number(row["channel_number"])
+        if key is not None:
+            keys.add(key)
 
     return keys
 

@@ -13,6 +13,7 @@ from typing import Any
 
 from teamarr.core import Event
 from teamarr.utilities.broadcasts import has_local_broadcast
+from teamarr.utilities.channel_numbers import wire_channel_number
 from teamarr.utilities.sports import template_duration_override
 
 from ._host import _LifecycleHost
@@ -121,15 +122,11 @@ class ChannelSyncer(_LifecycleHost):
                 changes_made.append(f"name: {current_channel.name} → {expected_name}")
 
             # 2. Check channel number - Teamarr DB is source of truth
-            # Handle channel numbers that may be floats as strings (e.g., "8121.0")
-            expected_number = (
-                int(float(existing.channel_number)) if existing.channel_number else None
-            )
-            current_number = (
-                int(float(current_channel.channel_number))
-                if current_channel.channel_number
-                else None
-            )
+            # Compared as exact numbers: Dispatcharr reports "8121.0" for 8121,
+            # and a keyword sub-channel holds "8121.1" (#1290), which must not
+            # be read as its main channel's number.
+            expected_number = wire_channel_number(existing.channel_number)
+            current_number = wire_channel_number(current_channel.channel_number)
             if expected_number and expected_number != current_number:
                 update_data["channel_number"] = expected_number
                 changes_made.append(f"number: {current_number} → {expected_number}")

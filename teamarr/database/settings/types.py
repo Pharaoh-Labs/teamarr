@@ -385,6 +385,9 @@ class ChannelNumberingSettings:
     channel_gap_size: int = 3  # spacing between channels in 'gap' mode
     # (#934) 'sport_league' (default) or 'start_time': what leads the order
     channel_order_mode: str = "sport_league"
+    # (#1290) keyword channels as decimal sub-channels of their main channel
+    keyword_sub_channels_event: bool = False
+    keyword_sub_channels_team: bool = False
     channel_daily_reset_enabled: bool = True  # run the periodic full re-layout
     channel_daily_reset_time: str = "04:00"  # local HH:MM reset window
     force_channel_relayout_pending: bool = False  # one-shot re-grid armed for next run

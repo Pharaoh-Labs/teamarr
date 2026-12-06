@@ -379,3 +379,66 @@ def test_remove_and_undo_reach_the_keyword_channel_the_stream_is_on(setup):
     exclusion.restore_team_stream(_factory(conn), dispatcharr, team, 2)
     manager.sync_keyword_channels()
     assert dispatcharr.created[-1]["stream_ids"] == [2]
+
+
+def _sub_channels(conn, on):
+    conn.execute("UPDATE settings SET keyword_sub_channels_team = ?", (int(on),))
+    conn.commit()
+
+
+def test_as_a_sub_channel_the_keyword_channel_takes_the_main_number_and_a_decimal(setup):
+    conn, team, dispatcharr, manager = setup
+    _sub_channels(conn, True)
+    manager.sync_stream_memberships(GAME)
+    manager.sync_keyword_channels()
+    assert dispatcharr.created[-1]["channel_number"] == "9000.1"
+    assert kw.get_keyword_channel(conn, team, "Spanish").channel_number == "9000.1"
+    # No whole number is held, so the team range loses nothing.
+    assert kw.reserved_keyword_numbers(conn) == set()
+
+    # The main channel is renumbered: the keyword channel follows it.
+    conn.execute(
+        "UPDATE managed_team_channels SET channel_number = 9005 WHERE team_id = ?", (team,)
+    )
+    conn.commit()
+    dispatcharr.updated.clear()
+    manager.sync_keyword_channels()
+    assert [c for _, c in dispatcharr.updated if "channel_number" in c] == [
+        {"channel_number": 9005.1}
+    ]
+    assert kw.get_keyword_channel(conn, team, "Spanish").channel_number == "9005.1"
+
+
+def test_switching_sub_channels_moves_an_existing_keyword_channel_both_ways(setup):
+    conn, team, dispatcharr, manager = setup
+    manager.sync_stream_memberships(GAME)
+    manager.sync_keyword_channels()
+    keyword_id = kw.get_keyword_channel(conn, team, "Spanish").dispatcharr_channel_id
+    assert dispatcharr.channels[keyword_id].channel_number == "9002"
+
+    _sub_channels(conn, True)
+    manager.sync_keyword_channels()
+    assert dispatcharr.updated[-1] == (keyword_id, {"channel_number": 9000.1})
+    dispatcharr.channels[keyword_id].channel_number = "9000.1"
+
+    _sub_channels(conn, False)
+    manager.sync_keyword_channels()
+    assert dispatcharr.updated[-1] == (keyword_id, {"channel_number": 9002})
+    assert kw.get_keyword_channel(conn, team, "Spanish").channel_number == "9002"
+
+
+def test_a_keyword_without_a_decimal_keeps_a_whole_number_as_a_team_sub_channel(setup):
+    conn, team, dispatcharr, manager = setup
+    _sub_channels(conn, True)
+    # Nine channel-making keywords ahead of Spanish in the list.
+    conn.execute("UPDATE consolidation_exception_keywords SET sort_order = 99")
+    for i in range(9):
+        conn.execute(
+            "INSERT INTO consolidation_exception_keywords"
+            " (label, match_terms, behavior, sort_order) VALUES (?, ?, 'separate', ?)",
+            (f"K{i}", f"zz{i}", i),
+        )
+    conn.commit()
+    manager.sync_stream_memberships(GAME)
+    manager.sync_keyword_channels()
+    assert dispatcharr.created[-1]["channel_number"] == 9002

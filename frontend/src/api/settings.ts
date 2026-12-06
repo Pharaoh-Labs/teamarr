@@ -201,6 +201,9 @@ export interface ChannelNumberingSettings {
   channel_gap_size: number
   /** What leads the order inside a block (#934). */
   channel_order_mode: "sport_league" | "start_time"
+  /** Keyword channels numbered as decimals of their main channel (#1290). */
+  keyword_sub_channels_event: boolean
+  keyword_sub_channels_team: boolean
   channel_daily_reset_enabled: boolean
   channel_daily_reset_time: string
   // One-shot re-grid armed for the next generation (read-only; set via relayout endpoint)
@@ -214,6 +217,8 @@ export interface ChannelNumberingSettingsUpdate {
   channel_stability_mode?: ChannelStabilityMode
   channel_gap_size?: number
   channel_order_mode?: "sport_league" | "start_time"
+  keyword_sub_channels_event?: boolean
+  keyword_sub_channels_team?: boolean
   channel_daily_reset_enabled?: boolean
   channel_daily_reset_time?: string
 }

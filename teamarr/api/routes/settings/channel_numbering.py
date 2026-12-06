@@ -91,6 +91,8 @@ def update_channel_numbering_settings(update: ChannelNumberingSettingsUpdate):
             channel_daily_reset_enabled=update.channel_daily_reset_enabled,
             channel_daily_reset_time=update.channel_daily_reset_time,
             channel_order_mode=update.channel_order_mode,
+            keyword_sub_channels_event=update.keyword_sub_channels_event,
+            keyword_sub_channels_team=update.keyword_sub_channels_team,
         )
 
     with get_db() as conn:

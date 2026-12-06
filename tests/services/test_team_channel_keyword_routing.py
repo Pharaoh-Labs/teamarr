@@ -116,16 +116,19 @@ def test_setting_is_off_by_default_and_every_stream_stays_on_the_main_channel(db
     assert sorted(active_stream_ids(db_conn, team)) == [1, 2, 3, 4]
 
 
-def test_ignore_drops_separate_routes_and_consolidate_stays(db_conn, team):
+def test_ignore_drops_and_both_channel_making_behaviours_route(db_conn, team):
     update_dispatcharr_settings(db_conn, managed_team_channel_exception_keywords=True)
     result = _sync(db_conn)
     assert result["memberships"] == 3 and result["ignored"] == 1
-    assert _keywords(db_conn) == {1: None, 2: "Spanish", 4: None}
+    # "consolidate" is the list's Sub-Consolidate: on an event it makes a
+    # keyword channel, so it does here too.
+    assert _keywords(db_conn) == {1: None, 2: "Spanish", 4: "4K"}
 
     # The main channel never carries the keyword channel's stream, and the reverse.
-    assert sorted(active_stream_ids(db_conn, team)) == [1, 4]
+    assert sorted(active_stream_ids(db_conn, team)) == [1]
     assert active_stream_ids(db_conn, team, exception_keyword="Spanish") == [2]
-    assert [r["dispatcharr_stream_id"] for r in get_assigned_team_streams(db_conn, team)] == [1, 4]
+    assert active_stream_ids(db_conn, team, exception_keyword="4K") == [4]
+    assert [r["dispatcharr_stream_id"] for r in get_assigned_team_streams(db_conn, team)] == [1]
     assert [
         r["dispatcharr_stream_id"]
         for r in get_assigned_team_streams(db_conn, team, exception_keyword="Spanish")
@@ -136,7 +139,7 @@ def test_turning_the_setting_on_and_off_moves_an_attached_stream(db_conn, team):
     _sync(db_conn)
     update_dispatcharr_settings(db_conn, managed_team_channel_exception_keywords=True)
     _sync(db_conn)
-    assert _keywords(db_conn) == {1: None, 2: "Spanish", 4: None}  # 3 released, 2 moved
+    assert _keywords(db_conn) == {1: None, 2: "Spanish", 4: "4K"}  # 3 released, 2 and 4 moved
     update_dispatcharr_settings(db_conn, managed_team_channel_exception_keywords=False)
     _sync(db_conn)
     assert _keywords(db_conn) == {1: None, 2: None, 3: None, 4: None}

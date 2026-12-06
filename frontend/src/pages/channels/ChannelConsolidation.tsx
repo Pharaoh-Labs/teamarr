@@ -35,6 +35,8 @@ export function ChannelConsolidation() {
     channel_stability_mode: "compact",
     channel_gap_size: 3,
     channel_order_mode: "sport_league",
+    keyword_sub_channels_event: false,
+    keyword_sub_channels_team: false,
     channel_daily_reset_enabled: true,
     channel_daily_reset_time: "04:00",
     force_channel_relayout_pending: false,

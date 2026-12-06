@@ -113,8 +113,6 @@ def _numbers_to_push(
         target = _channel_number(ch.get("channel_number"))
         if not remote_id or not target or remote_id not in remote_numbers:
             continue
-        if target != int(target):
-            continue  # the allocator places whole numbers only
         current = _channel_number(remote_numbers[remote_id])
         if current != target:
             moves.append(
@@ -122,7 +120,8 @@ def _numbers_to_push(
                     "dispatcharr_channel_id": remote_id,
                     "channel_name": ch.get("channel_name"),
                     "old_number": current,
-                    "new_number": int(target),
+                    # A keyword sub-channel holds a decimal (#1290).
+                    "new_number": int(target) if target == int(target) else target,
                 }
             )
     moves.extend(

@@ -726,7 +726,10 @@ class TeamChannelManager:
                     if behavior == "ignore":
                         result["ignored"] = result.get("ignored", 0) + 1
                         continue
-                    if behavior == "separate":
+                    # Both remaining behaviours make a keyword channel on an
+                    # event ("consolidate" is the list's Sub-Consolidate). A
+                    # team has one channel per keyword either way.
+                    if label and behavior in ("consolidate", "separate"):
                         exception_keyword = label
                 attach_at, detach_at = compute_stream_window(
                     matched.get("epg_program_start"),

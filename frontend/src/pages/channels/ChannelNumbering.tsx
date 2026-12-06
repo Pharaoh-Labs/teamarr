@@ -54,6 +54,8 @@ export function ChannelNumbering() {
     channel_stability_mode: "compact",
     channel_gap_size: 3,
     channel_order_mode: "sport_league",
+    keyword_sub_channels_event: false,
+    keyword_sub_channels_team: false,
     channel_daily_reset_enabled: true,
     channel_daily_reset_time: "04:00",
     force_channel_relayout_pending: false,
@@ -126,6 +128,8 @@ export function ChannelNumbering() {
           channel_stability_mode: channelNumbering.channel_stability_mode,
           channel_gap_size: channelNumbering.channel_gap_size,
           channel_order_mode: channelNumbering.channel_order_mode,
+          keyword_sub_channels_event: channelNumbering.keyword_sub_channels_event,
+          keyword_sub_channels_team: channelNumbering.keyword_sub_channels_team,
           channel_daily_reset_enabled: channelNumbering.channel_daily_reset_enabled,
           channel_daily_reset_time: channelNumbering.channel_daily_reset_time,
         }),
@@ -321,6 +325,48 @@ export function ChannelNumbering() {
               </div>
             )}
           </div>
+        </CardContent>
+      </Card>
+
+      {/* Keyword channels as decimal sub-channels (#1290) */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Keyword Sub-Channels</CardTitle>
+          <CardDescription>
+            Number a keyword channel from its main channel, such as 5012.1, instead of
+            giving it a number of its own. It then takes no place in the range, and a
+            keyword stream that turns up late moves no other channel.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <label className="flex items-center gap-2 cursor-pointer text-sm">
+            <Switch
+              checked={channelNumbering.keyword_sub_channels_event ?? false}
+              onCheckedChange={(checked) =>
+                setChannelNumbering({ ...channelNumbering, keyword_sub_channels_event: checked })
+              }
+            />
+            Event channels
+          </label>
+          <label className="flex items-center gap-2 cursor-pointer text-sm">
+            <Switch
+              checked={channelNumbering.keyword_sub_channels_team ?? false}
+              onCheckedChange={(checked) =>
+                setChannelNumbering({ ...channelNumbering, keyword_sub_channels_team: checked })
+              }
+            />
+            Team channels
+          </label>
+          <p className="text-xs text-muted-foreground">
+            The decimal is the keyword&apos;s position in the Exception Keywords list among
+            keywords set to Sub-Consolidate or Separate: the first is .1, the second .2. Only the first nine get
+            a decimal; a later keyword keeps a whole number. Race feeds and home/away feed
+            channels keep whole numbers, and so does a keyword channel that a pinned block
+            sends to a different range than its main channel. When an event has no main
+            channel, its first keyword channel holds the whole number until the main channel
+            appears. Check that your player or guide accepts decimal channel numbers before
+            turning this on.
+          </p>
         </CardContent>
       </Card>
 
