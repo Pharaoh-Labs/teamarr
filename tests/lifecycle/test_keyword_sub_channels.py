@@ -162,7 +162,8 @@ def test_home_and_away_feed_channels_are_parents_not_sub_channels(conn):
         " WHERE feed_team_id = '2' AND exception_keyword IS NULL"
     ).fetchone()[0]
     assert spanish == f"{away}.1"
-    assert sorted(_numbers(conn).values(), key=float) == ["5000", "5001", "5001.1"]
+    every = [r[0] for r in conn.execute("SELECT channel_number FROM managed_channels")]
+    assert sorted(every, key=float) == ["5000", "5001", "5001.1"]
 
 
 def test_race_feeds_and_unlisted_keywords_keep_whole_numbers(conn):
