@@ -161,7 +161,8 @@ def sync_keyword_channels(manager: TeamChannelManager) -> dict[str, Any]:
                 )
                 result["conflicts" if error == _UUID_MISMATCH else "errors"] += 1
                 continue
-            remote_channels.pop(channel.dispatcharr_channel_id, None)
+            if channel.dispatcharr_channel_id is not None:
+                remote_channels.pop(channel.dispatcharr_channel_id, None)
             set_keyword_channel_presence(
                 conn,
                 channel.id,
