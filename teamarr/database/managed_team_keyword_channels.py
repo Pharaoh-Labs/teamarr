@@ -63,6 +63,8 @@ def list_keyword_channels(
 ) -> list[ManagedTeamKeywordChannel]:
     """Keyword channels of one team, or of every team; reservations included
     unless ``present_only``."""
+    if not _has_table(conn):
+        return []
     where, params = [], []
     if team_id is not None:
         where.append("team_id = ?")
@@ -133,5 +135,66 @@ def set_keyword_channel_number(conn: Connection, channel_id: int, channel_number
 def delete_keyword_channels(conn: Connection, team_id: int) -> int:
     """Drop every reservation of a team (the team was un-managed). The caller
     removes the Dispatcharr channels first."""
+    if not _has_table(conn):
+        return 0
     cursor = conn.execute("DELETE FROM managed_team_keyword_channels WHERE team_id = ?", (team_id,))
     return cursor.rowcount
+
+
+def _has_table(conn: Connection) -> bool:
+    return bool(
+        conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' "
+            "AND name = 'managed_team_keyword_channels'"
+        ).fetchone()
+    )
+
+
+def reserved_keyword_numbers(conn: Connection) -> set[int]:
+    """Whole numbers held by keyword channels, present in Dispatcharr or not.
+
+    A reservation whose channel is away is invisible in Dispatcharr's own
+    list, so anything that hands out numbers from the team range must add
+    these. A decimal number (#1290) reserves nothing: it belongs to its main
+    channel's number.
+    """
+    if not _has_table(conn):
+        return set()
+    numbers: set[int] = set()
+    for row in conn.execute("SELECT channel_number FROM managed_team_keyword_channels"):
+        try:
+            value = float(row[0])
+        except (TypeError, ValueError):
+            continue
+        if value == int(value):
+            numbers.add(int(value))
+    return numbers
+
+
+def present_keyword_channel_ids(conn: Connection) -> set[int]:
+    """Dispatcharr ids of keyword channels that exist right now."""
+    if not _has_table(conn):
+        return set()
+    return {
+        row[0]
+        for row in conn.execute(
+            "SELECT dispatcharr_channel_id FROM managed_team_keyword_channels "
+            "WHERE dispatcharr_channel_id IS NOT NULL"
+        )
+    }
+
+
+def wanted_keyword_channels(conn: Connection, now: str) -> set[tuple[int, str]]:
+    """(team id, keyword label) for every keyword stream attached right now.
+
+    ``now`` is a UTC ``YYYY-MM-DD HH:MM:SS`` string. A keyword channel exists
+    only while one of these does: inside the stream's window, not removed.
+    """
+    rows = conn.execute(
+        "SELECT DISTINCT team_id, exception_keyword FROM managed_team_channel_streams "
+        "WHERE removed_at IS NULL AND exception_keyword IS NOT NULL "
+        "AND (attach_at IS NULL OR attach_at = '' OR attach_at <= ?) "
+        "AND (detach_at IS NULL OR detach_at > ?)",
+        (now, now),
+    ).fetchall()
+    return {(int(row[0]), row[1]) for row in rows}

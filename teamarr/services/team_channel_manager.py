@@ -38,6 +38,10 @@ from teamarr.database.managed_team_channels import (
     save_team_recording,
     upsert_managed_team_channel,
 )
+from teamarr.database.managed_team_keyword_channels import (
+    list_keyword_channels,
+    reserved_keyword_numbers,
+)
 from teamarr.database.settings import (
     get_dispatcharr_settings,
     get_epg_settings,
@@ -178,6 +182,9 @@ class TeamChannelManager:
 
         with self._db_factory() as conn:
             self._delete_disabled(conn, result)
+            # A keyword channel that is away still holds its number (#1289),
+            # and Dispatcharr's list cannot show that.
+            occupied |= reserved_keyword_numbers(conn)
             settings = get_managed_team_channel_settings(conn)
             dispatcharr = get_dispatcharr_settings(conn)
             teams = list_enabled_managed_teams(conn)
@@ -600,7 +607,12 @@ class TeamChannelManager:
 
     def remove_team_channel(self, team_id: int) -> tuple[bool, str | None]:
         """Delete one proven-owned remote channel before removing its mapping."""
+        from teamarr.services.team_keyword_channels import remove_team_keyword_channels
+
         with self._db_factory() as conn:
+            removed, message = remove_team_keyword_channels(self, conn, team_id)
+            if not removed:
+                return False, message
             mapping = get_managed_team_channel(conn, team_id)
             if not mapping:
                 return True, None
@@ -770,6 +782,12 @@ class TeamChannelManager:
             result["memberships"] = len(memberships)
         return result
 
+    def sync_keyword_channels(self) -> dict[str, Any]:
+        """Create, keep and remove the teams' keyword channels (#1289)."""
+        from teamarr.services.team_keyword_channels import sync_keyword_channels
+
+        return sync_keyword_channels(self)
+
     @staticmethod
     def _keyword_router(conn):
         """The exception keyword check for team channels, or None when off (#1289).
@@ -806,9 +824,7 @@ class TeamChannelManager:
             stream = matched.get("stream") or {}
             league = getattr(event, "league", None)
             if league not in by_league:
-                by_league[league] = (
-                    get_keywords_for_league(conn, league, base) if league else base
-                )
+                by_league[league] = get_keywords_for_league(conn, league, base) if league else base
             return check_exception_keyword(
                 stream.get("name") or "",
                 by_league[league],
@@ -1141,7 +1157,7 @@ class TeamChannelManager:
             channel_id: list(channel.streams or ())
             for channel_id, channel in remote_channels.items()
         }
-        pushes: list[tuple[dict, list[int]]] = []
+        pushes: list[tuple[str, int, list[int]]] = []
         plans: list[tuple[dict, Any, list]] = []
         with self._db_factory() as conn:
             # Scoped to this connection. The managed-team ruleset does not
@@ -1221,24 +1237,35 @@ class TeamChannelManager:
                         )
                         result["streams"] += 1
 
-                ordered = active_stream_ids(conn, team["id"], now_utc())
-                if channel_id not in remote_order or ordered == remote_order[channel_id]:
-                    continue
-                pushes.append((team, ordered))
+                now = now_utc()
+                ordered = active_stream_ids(conn, team["id"], now)
+                if channel_id in remote_order and ordered != remote_order[channel_id]:
+                    pushes.append((team["team_name"], channel_id, ordered))
+                # The team's keyword channels (#1289): each carries its own
+                # keyword's streams, ordered by the same priorities.
+                for keyword_channel in list_keyword_channels(conn, team["id"], present_only=True):
+                    keyword_id = keyword_channel.dispatcharr_channel_id
+                    ordered = active_stream_ids(
+                        conn, team["id"], now, exception_keyword=keyword_channel.exception_keyword
+                    )
+                    if keyword_id in remote_order and ordered != remote_order[keyword_id]:
+                        pushes.append(
+                            (
+                                f"{team['team_name']} ({keyword_channel.exception_keyword})",
+                                keyword_id,
+                                ordered,
+                            )
+                        )
 
         def push(item) -> bool:
-            team, ordered = item
+            name, target_id, ordered = item
             try:
-                sync_result = channels.update_channel(
-                    team["dispatcharr_channel_id"], {"streams": ordered}
-                )
+                sync_result = channels.update_channel(target_id, {"streams": ordered})
                 if not sync_result.success:
                     raise RuntimeError(sync_result.error or "Dispatcharr update failed")
                 return True
             except Exception:
-                logger.exception(
-                    "[TEAM_CHANNEL] Stream order sync failed for %s", team["team_name"]
-                )
+                logger.exception("[TEAM_CHANNEL] Stream order sync failed for %s", name)
                 return False
 
         # Network only, after the connection is closed.
@@ -1311,8 +1338,12 @@ class TeamChannelManager:
         dispatcharr: Any,
         team: dict[str, Any],
         league_configs: dict[str, Any] | None = None,
+        exception_keyword: str | None = None,
     ) -> int | None:
         """Resolve channel group for a managed team channel.
+
+        ``exception_keyword`` is the label of a keyword channel (#1289), for a
+        league group pattern that carries ``{exception_keyword}``.
 
         By default every team channel goes in the dedicated
         managed_team_channel_group_id. With "group with league" on
@@ -1343,6 +1374,11 @@ class TeamChannelManager:
                                 static_group_id=lc.channel_group_id,
                                 event_sport=team.get("sport"),
                                 event_league=league_code,
+                                **(
+                                    {"exception_keyword": exception_keyword}
+                                    if exception_keyword
+                                    else {}
+                                ),
                             )
                             if resolved is not None:
                                 return resolved
@@ -1457,14 +1493,14 @@ class TeamChannelManager:
         return uploaded.logo.get("id") if uploaded.success and uploaded.logo else None
 
     @classmethod
-    def _channel_name(cls, conn, team) -> str:
-        if not team.get("template_id"):
-            return team["team_name"]
-        from teamarr.database.templates import get_template
+    def _channel_name(cls, conn, team, exception_keyword: str | None = None) -> str:
+        template = None
+        if team.get("template_id"):
+            from teamarr.database.templates import get_template
 
-        template = get_template(conn, team["template_id"])
+            template = get_template(conn, team["template_id"])
         return resolve_team_channel_name(
-            conn, team, template.team_channel_name if template else None
+            conn, team, template.team_channel_name if template else None, exception_keyword
         )
 
     @staticmethod

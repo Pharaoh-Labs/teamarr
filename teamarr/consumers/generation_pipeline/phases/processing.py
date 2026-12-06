@@ -113,6 +113,16 @@ def stage_team_channels(context: GenerationContext) -> None:
         logger.exception("[GENERATION] Managed team channel sync failed: %s", exc)
         context.result.managed_team_channels = {"error": str(exc)}
         return
+    # After the memberships, which say which keyword channels are wanted now
+    # (#1289). Isolated: a keyword channel failure must not report the main
+    # team channels as failed.
+    try:
+        context.result.managed_team_keyword_channels = (
+            context.team_channel_manager.sync_keyword_channels()
+        )
+    except Exception as exc:  # noqa: BLE001 - per-step isolation
+        logger.exception("[GENERATION] Team keyword channel sync failed: %s", exc)
+        context.result.managed_team_keyword_channels = {"error": str(exc)}
     # After the memberships: a game is recorded only once a stream is on the
     # team channel for it (#729). Isolated from the sync above — a recording
     # failure must not report the team channels themselves as failed.
