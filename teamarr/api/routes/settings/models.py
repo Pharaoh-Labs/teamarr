@@ -393,6 +393,8 @@ class ChannelNumberingSettingsModel(BaseModel):
     channel_stability_mode: str = "compact"  # 'compact', 'gap', 'strict'
     channel_gap_size: int = 3
     channel_order_mode: str = "sport_league"  # 'sport_league', 'start_time' (#934)
+    keyword_sub_channels_event: bool = False  # (#1290)
+    keyword_sub_channels_team: bool = False
     channel_daily_reset_enabled: bool = True
     channel_daily_reset_time: str = "04:00"
     force_channel_relayout_pending: bool = False  # one-shot re-grid armed for next run
@@ -407,6 +409,8 @@ class ChannelNumberingSettingsUpdate(BaseModel):
     channel_stability_mode: str | None = None
     channel_gap_size: int | None = None
     channel_order_mode: str | None = None
+    keyword_sub_channels_event: bool | None = None
+    keyword_sub_channels_team: bool | None = None
     channel_daily_reset_enabled: bool | None = None
     channel_daily_reset_time: str | None = None
 

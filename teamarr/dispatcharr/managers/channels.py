@@ -295,7 +295,7 @@ class ChannelManager:
     def create_channel(
         self,
         name: str,
-        channel_number: int,
+        channel_number: int | str,
         stream_ids: list[int] | None = None,
         tvg_id: str | None = None,
         channel_group_id: int | None = None,

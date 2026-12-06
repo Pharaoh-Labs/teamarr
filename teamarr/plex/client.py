@@ -144,7 +144,7 @@ def parse_enabled(raw: Any) -> bool:
 
 def _channel_sort_key(channel_key: str) -> tuple[int, object]:
     try:
-        return (0, int(float(channel_key)))
+        return (0, float(channel_key))
     except (TypeError, ValueError):
         return (1, channel_key)
 

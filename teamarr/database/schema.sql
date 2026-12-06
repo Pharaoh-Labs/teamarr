@@ -626,6 +626,10 @@ CREATE TABLE IF NOT EXISTS settings (
     -- 'start_time' (start time, then Sport & League order). Opt-in; validated in
     -- update_channel_numbering_settings, not by a CHECK.
     channel_order_mode TEXT DEFAULT 'sport_league',
+    -- (#1290) A keyword channel takes its main channel's number plus a decimal
+    -- (5012.1) and no slot of its own. One switch per channel kind, off by default.
+    keyword_sub_channels_event BOOLEAN DEFAULT 0,
+    keyword_sub_channels_team BOOLEAN DEFAULT 0,
     channel_daily_reset_enabled BOOLEAN DEFAULT 1,      -- Run the periodic full re-layout (gap/strict only)
     channel_daily_reset_time TEXT DEFAULT '04:00',      -- Local HH:MM low-traffic window for the reset
     last_channel_reset_at TEXT,                          -- Internal: timestamp of last full reset

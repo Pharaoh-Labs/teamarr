@@ -1321,6 +1321,8 @@ class ChannelCreator(_LifecycleHost):
             season_type=getattr(event, "season_type", None),
             segment=segment,
             exception_keyword=matched_keyword,
+            event_id=effective_event_id,
+            feed_team_id=feed_team_id,
         )
         if not channel_number:
             return ChannelCreationResult(
@@ -1551,8 +1553,13 @@ class ChannelCreator(_LifecycleHost):
         season_type: str | None = None,
         segment: str | None = None,
         exception_keyword: str | None = None,
-    ) -> int | None:
+        event_id: str | None = None,
+        feed_team_id: str | None = None,
+    ) -> int | str | None:
         """Get next available channel number.
+
+        A keyword channel placed as a sub-channel (#1290) gets its main
+        channel's number plus a decimal, as text.
 
         Resolves the event's numbering lane (a pinned block for its team /
         league / sport, else the global range — #333).
@@ -1579,6 +1586,8 @@ class ChannelCreator(_LifecycleHost):
             season_type=season_type,
             segment=segment,
             exception_keyword=exception_keyword,
+            event_id=event_id,
+            feed_team_id=feed_team_id,
         )
         if next_num is None:
             logger.warning(

@@ -315,6 +315,8 @@ def update_channel_numbering_settings(
     channel_daily_reset_enabled: bool | None = None,
     channel_daily_reset_time: str | None = None,
     channel_order_mode: str | None = None,
+    keyword_sub_channels_event: bool | None = None,
+    keyword_sub_channels_team: bool | None = None,
 ) -> bool:
     """Update channel numbering and consolidation settings.
 
@@ -353,6 +355,8 @@ def update_channel_numbering_settings(
         channel_daily_reset_enabled=channel_daily_reset_enabled,
         channel_daily_reset_time=channel_daily_reset_time,
         channel_order_mode=channel_order_mode,
+        keyword_sub_channels_event=keyword_sub_channels_event,
+        keyword_sub_channels_team=keyword_sub_channels_team,
     )
     if not provided:
         return False
