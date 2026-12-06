@@ -23,7 +23,7 @@ def conn(db_conn):
     db_conn.execute("UPDATE settings SET channel_range_start = 5000, channel_range_end = 5999")
     db_conn.execute("UPDATE settings SET keyword_sub_channels_event = 1")
     for order, (label, behavior) in enumerate(
-        [("Spanish", "separate"), ("Blackout", "ignore"), ("4K", "separate")]
+        [("Spanish", "separate"), ("Blackout", "ignore"), ("4K", "consolidate")]
     ):
         db_conn.execute(
             "INSERT INTO consolidation_exception_keywords"

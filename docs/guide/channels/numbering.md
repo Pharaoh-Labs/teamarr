@@ -21,7 +21,7 @@ matches it:
 5. **[Number Stability](#number-stability)** — whether numbers may move while a game is live (global; applies inside all of the above).
 
 Priority Teams, Pinned Blocks, and Sport & League Order save as you edit; Everything
-Else and Number Stability save with the button at the bottom.
+Else, Keyword Sub-Channels and Number Stability save with the button at the bottom.
 
 ## Priority Teams
 
@@ -99,6 +99,40 @@ Teamarr automatically **skips numbers already used by non-Teamarr channels** in 
 Persistent team channels (see [Teams → Managed Channels](../epg/teams#managed-channels)) are numbered from their own range, default `9000` upward, so event-channel blocks never consume it. Set the range here and, optionally, an ordered list of **priority teams** that are numbered first; the rest follow the Sport & League Order. A team, league or sport [pinned block](#pinned-blocks) still wins over this range for teams it covers, unless the block is limited to *Event channels only* under **Applies to**; a block set to *Team channels only* holds team channels and no games. Automatic team numbers follow [Number Stability](#number-stability) like every other channel: Compact re-sorts them every run, Gapped and Strict hold them until the daily re-layout or a manual re-grid. A per-team override on the Teams page pins one outright.
 
 The **Lifecycle** control on the same card chooses between **Persistent** channels, **In season** channels that exist while the team has a game inside the Team EPG look-ahead (**Schedule Days Ahead**, 30 days by default), and **Game days only** channels that appear inside a game's lifecycle window. The last two keep their reserved number, tvg-id and logo while the channel is away; see [Teams → Lifecycle](../epg/teams#lifecycle-persistent-in-season-or-game-days-only). Each team can override it in its edit dialog.
+
+## Keyword Sub-Channels
+
+By default a keyword channel (an [exception keyword](consolidation.md#exception-keywords) set to Sub-Consolidate or Separate) takes a whole number next to its main channel. When a keyword stream turns up after the main channel was numbered, a number has to be found for it and neighbouring channels can move.
+
+**Keyword Sub-Channels** has two switches, both off by default: **Event channels** and **Team channels**. With a switch on, a keyword channel of that kind is numbered from its main channel:
+
+| Channel | Number |
+|---------|--------|
+| NBA \| BOS/DET | 5012 |
+| NBA \| BOS/DET (Spanish) | 5012.1 |
+| NBA \| BOS/DET (4K) | 5012.2 |
+| NBA \| LAL/GSW | 5013 |
+
+A sub-channel takes no place in the range, so it never moves another channel, and it follows its main channel whenever that is renumbered.
+
+**The decimal comes from the Exception Keywords list.** Counting only keywords set to Sub-Consolidate or Separate (an Ignore keyword makes no channel), the first in the list is `.1`, the second `.2`, and so on. A keyword has the same decimal on every event and every team channel. A disabled keyword keeps its place, so switching one off does not shift the others; reordering the list does.
+
+These keep whole numbers:
+
+- **A keyword past the ninth.** One decimal digit holds nine; `.10` is the same number as `.1`.
+- **Race feeds.** One session can carry more than nine.
+- **A second channel for the same keyword on one event.** A keyword set to Separate gives each stream its own channel; the first takes the decimal.
+- **Home and away feed channels.** Each is a main channel in its own right; a keyword channel of a feed is numbered from that feed's channel.
+- **A keyword channel that a [pinned block](#pinned-blocks) sends to a different range than its main channel.** The block decides where it goes.
+
+**An event with no main channel.** When only keyword streams have matched, the first keyword channel holds the whole number and later ones take decimals under it. If the main feed appears afterwards, the main channel takes the whole number and that keyword channel moves to its decimal.
+
+Turning a switch off gives every keyword channel a whole number again on the next run. Under Gapped or Strict [stability](#number-stability) the numbers freed or needed by a switch change are tidied at the next daily re-layout, like any other change in those modes.
+
+Team channels: this needs [exception keywords applied to team channels](../epg/teams.md#exception-keywords-on-team-channels). A team's keyword channel then reserves no number in the managed team range.
+
+{: .note }
+Dispatcharr accepts decimal channel numbers. Check that your player or media server does before turning this on.
 
 ## Number Stability
 

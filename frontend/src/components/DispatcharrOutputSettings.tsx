@@ -254,7 +254,7 @@ export function DispatcharrOutputSettings() {
             </Select>
             <p className="text-xs text-muted-foreground">
               {dispatcharr.managed_team_channel_exception_keywords
-                ? "The Exception Keywords list applies to team channels. Ignore: the stream is not attached. Consolidate: it stays on the team's channel. Separate: it goes to a keyword channel for that team, such as \"Detroit Lions (Spanish)\", which exists while a keyword stream is attached for a game and keeps its number for the next one. Recordings stay on the team's main channel."
+                ? "The Exception Keywords list applies to team channels. Ignore: the stream is not attached. Sub-Consolidate or Separate: it goes to a keyword channel for that team, such as \"Detroit Lions (Spanish)\", which exists while a keyword stream is attached for a game and keeps its number for the next one. Recordings stay on the team's main channel."
                 : "Every stream matched to a team's game is attached to its one channel, including streams an Ignore keyword drops from event channels."}
             </p>
           </div>

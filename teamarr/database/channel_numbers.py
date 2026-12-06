@@ -758,7 +758,8 @@ def keyword_sub_channels_enabled(conn: Connection, kind: str) -> bool:
 def sub_channel_positions(conn: Connection) -> dict[str, int]:
     """Keyword label (lowercased) to its decimal, from the Exception Keywords list order.
 
-    The first keyword that makes its own channel is ``.1``, the second ``.2``.
+    The first keyword that makes its own channel (Sub-Consolidate or Separate,
+    never Ignore) is ``.1``, the second ``.2``.
     A disabled keyword keeps its place, so switching one off does not move the
     others. Only nine fit in one decimal digit (``.10`` is ``.1``): a keyword
     past the ninth has no entry and its channel keeps a whole number. Race
@@ -774,7 +775,7 @@ def sub_channel_positions(conn: Connection) -> dict[str, int]:
     positions: dict[str, int] = {}
     for keyword in keywords:
         label = (keyword.label or "").strip().lower()
-        if keyword.behavior != "separate" or not label or label in positions:
+        if keyword.behavior == "ignore" or not label or label in positions:
             continue
         if len(positions) >= MAX_SUB_CHANNEL:
             break
@@ -959,9 +960,12 @@ def _number_sub_channels(conn: Connection, subs: list[tuple[dict, dict, int]]) -
         target = sub_channel_number(parent_number, position)
         current = format_channel_number(ch["channel_number"])
         if current == target:
-            conn.execute(_LOCK_SQL, (ch["id"],))
             continue
-        conn.execute(_SET_NUMBER_LOCKED_SQL, (target, ch["id"]))
+        # The lock flag is the allocator's and is left alone: a sub-channel is
+        # never placed, and Compact does not lock.
+        conn.execute(
+            "UPDATE managed_channels SET channel_number = ? WHERE id = ?", (target, ch["id"])
+        )
         result["channels_moved"] += 1
         result["drift_details"].append(
             {
