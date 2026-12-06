@@ -2281,10 +2281,12 @@ def classify_stream(
             result = ctx.make(StreamCategory.PLACEHOLDER)
 
     # The one line per classified stream (#1344): the normalizer writes none,
-    # so the date, time and zone it read are carried here.
+    # so what it read is carried here. ``norm`` is the text after stripping
+    # and masking: it shows WHICH characters were taken as a date or a prefix,
+    # which the extracted values alone cannot (#689: "Court 12 @ Sep 01").
     logger.debug(
         "[CLASSIFY] id=%s '%s' -> %s (league=%s, sport=%s, teams=%s/%s, segment=%s, "
-        "date=%s, time=%s, tz=%s)",
+        "date=%s, time=%s, tz=%s, prefix=%s, norm='%s')",
         stream_id,
         stream_name[:60],
         result.category.value,
@@ -2296,6 +2298,8 @@ def classify_stream(
         normalized.extracted_date,
         normalized.extracted_time,
         normalized.extracted_tz,
+        normalized.provider_prefix,
+        normalized.normalized[:60],
     )
 
     return result
