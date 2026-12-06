@@ -225,6 +225,12 @@ def sync_keyword_channels(manager: TeamChannelManager) -> dict[str, Any]:
 
             name = manager._channel_name(conn, team, label)
             group_id = manager._channel_group(conn, dispatcharr, team, None, label)
+            if group_id is None:
+                # No team group is configured, so the main channel sits where
+                # the user put it in Dispatcharr. The keyword channel goes with
+                # it; left to Dispatcharr it lands in the default group.
+                main = remote_channels.get(team["dispatcharr_channel_id"])
+                group_id = getattr(main, "channel_group_id", None)
             remote = remote_channels.get(own_remote_id) if own_remote_id else None
             if own_remote_id and remote is None:
                 remote, confirmed_absent = manager._existence(own_remote_id)

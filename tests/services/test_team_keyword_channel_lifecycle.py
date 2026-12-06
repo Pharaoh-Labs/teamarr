@@ -308,3 +308,19 @@ def test_channel_name_places_or_appends_the_keyword(
         "channel_id": "team.8",
     }
     assert resolve_team_channel_name(db_conn, team, template, label) == expected
+
+
+def test_with_no_team_group_configured_the_keyword_channel_follows_the_main_channel(setup):
+    """Seen on the first live test: the main channel sat in the user's own group
+    and the keyword channel was created in Dispatcharr's default group."""
+    conn, team, dispatcharr, manager = setup
+    dispatcharr.channels[10].channel_group_id = 4368
+    manager.sync_stream_memberships(GAME)
+    manager.sync_keyword_channels()
+    assert dispatcharr.created[0]["channel_group_id"] == 4368
+
+    # The user moves the main channel: the keyword channel is moved after it.
+    keyword_id = kw.get_keyword_channel(conn, team, "Spanish").dispatcharr_channel_id
+    dispatcharr.channels[10].channel_group_id = 5000
+    manager.sync_keyword_channels()
+    assert (keyword_id, {"channel_group_id": 5000}) in dispatcharr.updated
