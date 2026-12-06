@@ -187,6 +187,37 @@ CREATE TABLE IF NOT EXISTS managed_team_channels (
 CREATE INDEX IF NOT EXISTS idx_managed_team_channels_dispatcharr
     ON managed_team_channels(dispatcharr_channel_id);
 
+-- Keyword channels of a managed team (#1289): "Detroit Lions (Spanish)".
+-- A separate table on purpose: managed_team_channels stays one row per team,
+-- so every reader of the main channel is unchanged and the feature being off
+-- means no row here. The row is the RESERVATION — it outlives the Dispatcharr
+-- channel, which exists only while a keyword stream is attached for a game
+-- (dispatcharr_channel_id NULL = reserved, not present), so the channel
+-- returns with the same number and tvg-id. channel_number is TEXT like
+-- managed_channels.channel_number: #1290 gives a keyword channel the main
+-- channel's number plus a decimal ('6020.1').
+CREATE TABLE IF NOT EXISTS managed_team_keyword_channels (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    team_id INTEGER NOT NULL,
+    exception_keyword TEXT NOT NULL,          -- keyword label, as on managed_channels
+    tvg_id TEXT NOT NULL,
+    channel_number TEXT NOT NULL,
+    dispatcharr_channel_id INTEGER,
+    dispatcharr_uuid TEXT,
+    sync_status TEXT NOT NULL DEFAULT 'pending',
+    sync_message TEXT,
+    last_verified_at TIMESTAMP,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (team_id) REFERENCES teams(id) ON DELETE CASCADE
+);
+
+-- Keyword identity ignores case, like the keyword check itself.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_managed_team_keyword_channels_identity
+    ON managed_team_keyword_channels(team_id, exception_keyword COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_managed_team_keyword_channels_dispatcharr
+    ON managed_team_keyword_channels(dispatcharr_channel_id);
+
 -- Dispatcharr recordings Teamarr scheduled for a team's games on its managed
 -- team channel (#729). Dispatcharr does not de-duplicate recordings, so this
 -- is the record of what was created: one row per team and game, updated in
@@ -230,6 +261,7 @@ CREATE TABLE IF NOT EXISTS managed_team_channel_streams (
     detach_at TIMESTAMP,
     removed_at TIMESTAMP,
     remove_reason TEXT,                       -- (#1173) 'user_removed' = the user took this stream off the channel for this game; the run does not put it back. NULL for every other removal.
+    exception_keyword TEXT,                   -- (#1289) NULL = the team's main channel; else the keyword channel (managed_team_keyword_channels) the stream is routed to. A stream is on one channel, so this is an attribute, not part of the row identity.
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (team_id) REFERENCES managed_team_channels(team_id) ON DELETE CASCADE
