@@ -21,6 +21,7 @@ import logging
 import re
 from typing import TYPE_CHECKING, Any
 
+from teamarr.database.channel_numbers import keyword_sub_channels_enabled, sub_channel_positions
 from teamarr.database.managed_team_channel_streams import active_stream_ids
 from teamarr.database.managed_team_channels import list_enabled_managed_teams
 from teamarr.database.managed_team_keyword_channels import (
@@ -37,6 +38,12 @@ from teamarr.database.managed_team_keyword_channels import (
 from teamarr.database.settings import (
     get_dispatcharr_settings,
     get_managed_team_channel_settings,
+)
+from teamarr.utilities.channel_numbers import (
+    format_channel_number,
+    sub_channel_number,
+    whole_channel_number,
+    wire_channel_number,
 )
 from teamarr.utilities.tz import now_utc
 
@@ -184,7 +191,8 @@ def sync_keyword_channels(manager: TeamChannelManager) -> dict[str, Any]:
         dispatcharr = get_dispatcharr_settings(conn)
         remote_numbers: dict[int, int] = {}
         for remote in remote_channels.values():
-            number = manager._number(remote.channel_number)
+            # A sub-channel (806.1) holds no whole number.
+            number = whole_channel_number(remote.channel_number)
             if number is not None:
                 remote_numbers[number] = remote.id
         remote_tvg = {remote.tvg_id: remote for remote in remote_channels.values() if remote.tvg_id}
@@ -193,14 +201,27 @@ def sync_keyword_channels(manager: TeamChannelManager) -> dict[str, Any]:
             for team in list_enabled_managed_teams(conn)
         } - {None}
 
+        # (#1290) As a sub-channel the keyword channel's number is the main
+        # channel's number plus the keyword's decimal: worked out again each
+        # run, so it follows the main channel when that is renumbered.
+        positions = (
+            sub_channel_positions(conn) if keyword_sub_channels_enabled(conn, "team") else {}
+        )
+
         for (team_id, _), label in sorted(wanted.items()):
             team = teams[team_id]
             channel = get_keyword_channel(conn, team_id, label)
-            held = manager._number(channel.channel_number) if channel else None
+            stored = format_channel_number(channel.channel_number) if channel else None
+            held = whole_channel_number(stored)
             taken = set(remote_numbers) | main_numbers | reserved_keyword_numbers(conn)
             own_remote_id = channel.dispatcharr_channel_id if channel else None
-            if held is not None and remote_numbers.get(held) in (None, own_remote_id):
-                number: int | None = held
+            main_number = manager._number(team.get("allocated_channel_number"))
+            position = positions.get(label.strip().lower())
+            number: int | str | None
+            if position is not None and main_number is not None:
+                number = sub_channel_number(main_number, position)
+            elif held is not None and remote_numbers.get(held) in (None, own_remote_id):
+                number = held
             else:
                 # New keyword for this team, or its number went to a channel
                 # Teamarr does not own while it was away.
@@ -221,7 +242,7 @@ def sync_keyword_channels(manager: TeamChannelManager) -> dict[str, Any]:
                     tvg_id=keyword_tvg_id(team["channel_id"], label),
                     channel_number=str(number),
                 )
-            elif number != held:
+            elif str(number) != stored:
                 set_keyword_channel_number(conn, channel.id, str(number))
 
             name = manager._channel_name(conn, team, label)
@@ -260,12 +281,16 @@ def sync_keyword_channels(manager: TeamChannelManager) -> dict[str, Any]:
                     )
                     result["conflicts"] += 1
                     continue
-                desired = {"name": name, "channel_number": number, "tvg_id": channel.tvg_id}
+                desired = {
+                    "name": name,
+                    "channel_number": wire_channel_number(number),
+                    "tvg_id": channel.tvg_id,
+                }
                 if group_id is not None:
                     desired["channel_group_id"] = group_id
                 current = {
                     "name": remote.name,
-                    "channel_number": manager._number(remote.channel_number),
+                    "channel_number": wire_channel_number(remote.channel_number),
                     "tvg_id": remote.tvg_id,
                     "channel_group_id": getattr(remote, "channel_group_id", None),
                 }
@@ -284,7 +309,8 @@ def sync_keyword_channels(manager: TeamChannelManager) -> dict[str, Any]:
                     sync_status=status,
                     sync_message=message,
                 )
-                remote_numbers[number] = remote.id
+                if isinstance(number, int):
+                    remote_numbers[number] = remote.id
                 if status == "ready":
                     result["synced"] += 1
                 continue
@@ -336,7 +362,8 @@ def sync_keyword_channels(manager: TeamChannelManager) -> dict[str, Any]:
                 dispatcharr_uuid=created.channel.get("uuid"),
                 sync_status="ready",
             )
-            remote_numbers[number] = new_id
+            if isinstance(number, int):
+                remote_numbers[number] = new_id
             if logo_id is not None:
                 # Dispatcharr does not consistently keep logo_id from a create.
                 manager._channels.update_channel(new_id, {"logo_id": logo_id})
