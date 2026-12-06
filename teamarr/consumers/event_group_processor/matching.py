@@ -30,6 +30,7 @@ from teamarr.consumers.matching.epg_xtream import XtreamParseCache
 from teamarr.consumers.stream_match_cache import StreamMatchCache
 from teamarr.database.groups import EventEPGGroup
 from teamarr.database.settings import get_feed_separation_settings
+from teamarr.utilities.logging import carry_log_context
 from teamarr.utilities.sports import template_duration_override
 from teamarr.utilities.tz import get_user_timezone, now_user, to_utc
 
@@ -700,7 +701,8 @@ class StreamMatching:
             entry["feed_team"] = feed_team if splits else None
 
             if feed_team:
-                logger.info(
+                # Per stream, so DEBUG (#1344): INFO is per run and per source.
+                logger.debug(
                     "[FEED] Stream '%s' → feed_team=%s (hint=%s, separation=%s)",
                     entry["stream"]["name"][:50],
                     feed_team.name,
@@ -1195,7 +1197,10 @@ class StreamMatching:
             with ThreadPoolExecutor(max_workers=workers) as executor:
                 for key, refreshed in zip(
                     unique_events.keys(),
-                    executor.map(self._service.refresh_event_status, unique_events.values()),
+                    executor.map(
+                        carry_log_context(self._service.refresh_event_status),
+                        unique_events.values(),
+                    ),
                     strict=True,
                 ):
                     old = unique_events[key]

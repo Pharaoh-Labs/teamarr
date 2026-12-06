@@ -8,6 +8,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable
+from contextlib import ExitStack
 from typing import Any
 
 from teamarr.consumers.generation_pipeline import channel_steps, media_refresh, stats
@@ -31,6 +32,7 @@ from teamarr.dispatcharr.managers import ChannelManager
 from teamarr.services import create_default_service
 from teamarr.services.sports_data import flush_shared_cache
 from teamarr.utilities import call_metrics
+from teamarr.utilities.logging import log_context
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +95,8 @@ def run_full_generation(
 
     result = GenerationResult(started_at=time.time())
     report_progress = legacy_progress_reporter(progress_callback)
+    # Every line of the run carries its id from here to the end (#1344).
+    log_fields = ExitStack()
     try:
         with db_factory() as conn:
             try:
@@ -113,6 +117,7 @@ def run_full_generation(
                     return GenerationResult(success=False, error="Generation already in progress")
                 stats_run = create_run(conn, run_type="full_epg")
                 result.run_id = stats_run.id
+                log_fields.enter_context(log_context(run=stats_run.id))
             except Exception as exc:
                 try:
                     conn.execute("ROLLBACK")
@@ -200,6 +205,7 @@ def run_full_generation(
         except Exception as save_err:
             logger.warning("[GENERATION] Failed to save failed run stats: %s", save_err)
     finally:
+        log_fields.close()
         _generation_running = False
         if _generation_lock.locked():
             _generation_lock.release()

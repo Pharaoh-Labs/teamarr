@@ -331,17 +331,14 @@ class StreamFilter:
             FilterResult with passed streams and stats
         """
         result = FilterResult(total_input=len(streams))
+        stale_ids: list[object] = []
 
         for stream in streams:
             name = stream.get("name", "")
 
             # 1. Stale filter: always skip streams marked as stale in Dispatcharr
             if stream.get("is_stale", False):
-                logger.debug(
-                    "[FILTER] Skipping stale stream: %s (id=%s)",
-                    name[:50],
-                    stream.get("id"),
-                )
+                stale_ids.append(stream.get("id"))
                 result.filtered_stale += 1
                 _reject(result, stream, "stale")
                 continue
@@ -402,6 +399,16 @@ class StreamFilter:
 
             # Stream passed all filters
             result.passed.append(stream)
+
+        # One line for the whole list (#1344), not one per stream: a provider
+        # leaves thousands of stale rows behind and this is the only record of
+        # which streams Dispatcharr called stale in this run.
+        if stale_ids:
+            logger.debug(
+                "[FILTER] Skipped %d stale stream(s), ids: %s",
+                len(stale_ids),
+                " ".join(str(sid) for sid in stale_ids),
+            )
 
         result.passed_count = len(result.passed)
         return result

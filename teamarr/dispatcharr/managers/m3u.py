@@ -95,6 +95,9 @@ class M3UManager:
         # decides whether list_groups may SERVE it instead of re-fetching.
         self._groups_fetched_at: float | None = None
         self._groups_lock = threading.Lock()
+        # Group ids already reported as gone (#1344): a source left on a
+        # deleted group is asked for on every run, and the warning is news once.
+        self._missing_groups_warned: set[int] = set()
         # Short-lived memo for list_accounts (#736); see the method.
         self._accounts_cache: tuple[float, list[DispatcharrM3UAccount]] | None = None
         self._accounts_lock = threading.Lock()
@@ -302,12 +305,16 @@ class M3UManager:
             if group_name is None:
                 # Group ID was provided but group no longer exists (deleted/renamed)
                 # Return empty list instead of silently fetching ALL streams
-                logger.warning(
+                first_time = group_id not in self._missing_groups_warned
+                self._missing_groups_warned.add(group_id)
+                logger.log(
+                    logging.WARNING if first_time else logging.DEBUG,
                     "[M3U] Group ID %d no longer exists in Dispatcharr - "
                     "group may have been deleted or renamed. Returning empty stream list.",
                     group_id,
                 )
                 return []
+            self._missing_groups_warned.discard(group_id)
 
         # Build query params — don't request more per page than the caller wants
         page_size = min(limit, 1000) if limit else 1000

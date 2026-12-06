@@ -66,7 +66,7 @@ Customize what the `{gracenote_category}` template variable renders for any leag
 Two things to know:
 
 - **It's temporary by design.** A restart returns to the `LOG_LEVEL` environment default (INFO unless overridden). If you want a permanently different level, set `LOG_LEVEL` instead.
-- **The log file always captures DEBUG.** `data/logs/teamarr.log` records full debug detail at all times regardless of this setting — if something already went wrong, the debug trail is on disk.
+- **The log file always captures DEBUG.** `data/logs/teamarr.log` records full debug detail at all times regardless of this setting — if something already went wrong, the debug trail is on disk. See [Logs](../troubleshooting.md#logs) for the three log files and how far back each one reaches.
 
 ## Data Caches
 

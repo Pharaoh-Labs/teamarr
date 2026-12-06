@@ -14,6 +14,8 @@ Support-bundle v3 (#822) replaces `sources_and_subscriptions.source_template_map
 
 Support-bundle v4 (#1289) adds `channels.managed_team_keyword_channels`, the rows of the table of that name (team id, keyword label, tvg-id, number, Dispatcharr id and uuid, sync state; no stream or account data), and team membership rows carry `exception_keyword`. A reader of older bundles must treat the key as optional.
 
+Support-bundle v5 (#1344) adds `logs/teamarr_info-recent.log`, the last 1 MiB of the INFO-and-above log (run and source summaries), ahead of the 256 KiB tails of `teamarr.log` and `teamarr_errors.log`; it passes through `_sanitize` like the others. A reader of older bundles must treat the file as optional.
+
 ## CRITICAL: Database Safety
 
 **NEVER delete `teamarr.db` or `data/teamarr.db`.** The database contains user-configured teams, templates, settings, and history that cannot be recreated. Schema changes use migrations (`INSERT OR REPLACE`, `ALTER TABLE`) - deleting the database is NEVER required and will cause data loss.
@@ -525,13 +527,19 @@ cd frontend && npm run build      # Build frontend
 **Log files:**
 | File | Contents |
 |------|----------|
-| `teamarr.log` | Main log (rotating 10MB x 5) |
-| `teamarr_errors.log` | Errors only (rotating 10MB x 3) |
+| `teamarr.log` | Everything, DEBUG and above (20 MB, then 50 gzipped files) |
+| `teamarr_info.log` | INFO and above: run and source summaries (10 MB, then 20 gzipped files) |
+| `teamarr_errors.log` | Errors only (10 MB, then 3 gzipped files) |
+
+**What each level is for (#1344).** One run on a large install wrote 20 MB of `teamarr.log`, 99% of it DEBUG, so the old 5 × 10 MB window held under three runs and the run summaries were rotated out with the per-stream detail. Rotated files are now gzipped (`teamarr.log.1.gz`; measured 20.6:1 on a prod file, read with `zcat`/`zgrep`) and the INFO file keeps the summaries for weeks. Rules for a new log line: **INFO is per run and per source, never per stream** (a per-stream INFO line goes into the INFO file 30,000 times a run); **a warning that would repeat every run is written once** per state (`M3UManager._missing_groups_warned` is the pattern); a per-stream DEBUG line carries the stream id and does not repeat configuration (the `[SUBSCRIPTION]` line once carried the whole template list, 6.7% of the file). The per-stream verdict itself is in the database for seven days (`epg_matched_streams`, `epg_failed_matches`); the log is for the reasoning those rows do not hold. `classify_stream` writes the one line per classified stream, with the date, time and zone the normalizer read; the normalizer writes none. Stale streams are one DEBUG line per filter pass listing the ids — the only record of which streams Dispatcharr called stale in a run.
+
+**Run and source fields.** `log_context(run=…)` in `run_full_generation` and `log_context(src=group.id)` around each source in `process_all_groups` put `[run=127136 src=42]` in front of the message (`ContextFormatter`; a `context` object in JSON format). The fields are a `ContextVar`, which a pool thread does not inherit: wrap what a pool runs in `carry_log_context(fn)`, as the status-refresh, channel-number and ordering-push pools do.
 
 **View recent logs:**
 ```bash
-tail -n 100 /app/data/logs/teamarr.log      # On this dev machine
-tail -n 100 ./data/logs/teamarr.log         # Standard Docker setup
+tail -n 100 /app/data/logs/teamarr_info.log # On this dev machine (summaries)
+tail -n 100 ./data/logs/teamarr.log         # Standard Docker setup (full DEBUG)
+zgrep -h "run=127136" ./data/logs/teamarr.log.*.gz   # One run in the rotated files
 docker logs --tail 100 teamarr              # Docker container stdout
 ```
 
