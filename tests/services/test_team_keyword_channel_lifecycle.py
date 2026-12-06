@@ -324,3 +324,58 @@ def test_with_no_team_group_configured_the_keyword_channel_follows_the_main_chan
     dispatcharr.channels[10].channel_group_id = 5000
     manager.sync_keyword_channels()
     assert (keyword_id, {"channel_group_id": 5000}) in dispatcharr.updated
+
+
+def test_channels_page_lists_a_keyword_channel_and_its_own_streams(setup, monkeypatch):
+    from teamarr.api.routes import channels as route
+
+    conn, team, dispatcharr, manager = setup
+    manager.sync_stream_memberships(GAME)
+    manager.sync_keyword_channels()
+    monkeypatch.setattr(route, "get_db", _factory(conn))
+    monkeypatch.setattr(route, "get_dispatcharr_connection", lambda *_: None)
+
+    listed = route.list_managed_channels(
+        group_id=None, sport=None, league=None, include_deleted=False
+    ).channels
+    rows = {c.id: c for c in listed if c.channel_type == "team"}
+    main, keyword = rows[-team], next(c for c in rows.values() if c.exception_keyword)
+    assert main.exception_keyword is None and main.tvg_id == "team.8"
+    assert keyword.id <= -route.KEYWORD_CHANNEL_ID_BASE
+    assert (keyword.channel_name, keyword.channel_number, keyword.tvg_id) == (
+        "Detroit Lions (Spanish)",
+        "9002",
+        "team.8.spanish",
+    )
+    assert route._team_channel_ref(conn, keyword.id) == (team, "Spanish")
+    assert route._team_channel_ref(conn, -team) == (team, None)
+
+    # Away again: the reservation is not a channel, so it is not listed.
+    manager.sync_stream_memberships([])
+    manager.sync_keyword_channels()
+    listed = route.list_managed_channels(
+        group_id=None, sport=None, league=None, include_deleted=False
+    ).channels
+    assert not [c for c in listed if c.exception_keyword]
+
+
+def test_remove_and_undo_reach_the_keyword_channel_the_stream_is_on(setup):
+    from teamarr.services import channel_stream_exclusion as exclusion
+
+    conn, team, dispatcharr, manager = setup
+    manager.sync_stream_memberships(GAME)
+    manager.sync_keyword_channels()
+    keyword_id = kw.get_keyword_channel(conn, team, "Spanish").dispatcharr_channel_id
+    dispatcharr.channels[10].streams = (1,)
+
+    exclusion.remove_team_stream(_factory(conn), dispatcharr, team, 2)
+    assert dispatcharr.updated == [(keyword_id, {"streams": []})]  # main list unchanged
+
+    # The run does not put it back, and the emptied keyword channel goes away.
+    manager.sync_stream_memberships(GAME)
+    assert manager.sync_keyword_channels()["removed"] == 1
+
+    dispatcharr.updated.clear()
+    exclusion.restore_team_stream(_factory(conn), dispatcharr, team, 2)
+    manager.sync_keyword_channels()
+    assert dispatcharr.created[-1]["stream_ids"] == [2]

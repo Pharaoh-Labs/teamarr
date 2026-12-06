@@ -87,6 +87,8 @@ export function DispatcharrOutputSettings() {
       managed_team_channel_profile_ids: settings.dispatcharr.managed_team_channel_profile_ids,
       managed_team_channel_group_id: settings.dispatcharr.managed_team_channel_group_id,
       managed_team_channel_league_groups: settings.dispatcharr.managed_team_channel_league_groups,
+      managed_team_channel_exception_keywords:
+        settings.dispatcharr.managed_team_channel_exception_keywords,
       cleanup_unused_logos: settings.dispatcharr.cleanup_unused_logos,
     })
   }
@@ -135,6 +137,8 @@ export function DispatcharrOutputSettings() {
         managed_team_channel_profile_ids: profileIdsToApi(managedTeamProfileIds, allProfileIds),
         managed_team_channel_group_id: dispatcharr.managed_team_channel_group_id,
         managed_team_channel_league_groups: dispatcharr.managed_team_channel_league_groups,
+        managed_team_channel_exception_keywords:
+          dispatcharr.managed_team_channel_exception_keywords,
         cleanup_unused_logos: dispatcharr.cleanup_unused_logos,
       }
       if (dispatcharr.password) {
@@ -233,6 +237,25 @@ export function DispatcharrOutputSettings() {
               {dispatcharr.managed_team_channel_league_groups
                 ? "A team channel uses its league's channel group from Per-League Channel Config below, and the group above when that league has none."
                 : "Every team channel goes in the group above. Per-league channel groups apply to event channels only."}
+            </p>
+          </div>
+          <div className="space-y-2">
+            <Label className="text-sm font-medium">Exception keywords</Label>
+            <Select
+              value={dispatcharr.managed_team_channel_exception_keywords ? "apply" : "off"}
+              onChange={(e) => setDispatcharr({
+                ...dispatcharr,
+                managed_team_channel_exception_keywords: e.target.value === "apply",
+              })}
+              className="w-64"
+            >
+              <option value="off">Do not apply</option>
+              <option value="apply">Apply to team channels</option>
+            </Select>
+            <p className="text-xs text-muted-foreground">
+              {dispatcharr.managed_team_channel_exception_keywords
+                ? "The Exception Keywords list applies to team channels. Ignore: the stream is not attached. Consolidate: it stays on the team's channel. Separate: it goes to a keyword channel for that team, such as \"Detroit Lions (Spanish)\", which exists while a keyword stream is attached for a game and keeps its number for the next one. Recordings stay on the team's main channel."
+                : "Every stream matched to a team's game is attached to its one channel, including streams an Ignore keyword drops from event channels."}
             </p>
           </div>
           {saveButton}

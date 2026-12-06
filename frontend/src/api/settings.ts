@@ -26,6 +26,8 @@ export interface DispatcharrSettings {
   managed_team_channel_group_id: number | null
   // false = team channels keep their own group; true = group with their league (#940)
   managed_team_channel_league_groups: boolean
+  // true = exception keywords apply to managed team channels (#1289)
+  managed_team_channel_exception_keywords: boolean
   // Clean up ALL unused logos in Dispatcharr after generation
   cleanup_unused_logos: boolean
   // Refresh the Dispatcharr M3U account before a generation run and a group preview (#1120)

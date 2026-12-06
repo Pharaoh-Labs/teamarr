@@ -58,6 +58,8 @@ A few failure modes are handled gracefully: a pattern whose wildcard can't resol
 
 Persistent team channels have their own **channel group** and **channel profiles**, set on this page. They deliberately do not inherit the global event-channel defaults above. **Grouping** decides whether the per-league table applies to them: with **Own group** (the default) every team channel goes in the team channel group; with **Group with league** a team channel uses its league's channel group from [Per-League Channel Config](#per-league-channel-config) below, and the team channel group when that league has none. Leave the profiles empty for every profile, or narrow them the same way (existing profiles, `{sport}`, `{league}`). The default stream profile applies to team channels too.
 
+**Exception keywords** decides whether the Exception Keywords list applies to team channels. It is off by default. See [Exception keywords on team channels](../epg/teams.md#exception-keywords-on-team-channels).
+
 ## Per-League Channel Config
 
 Override channel profiles, channel groups, group modes, the [matchup order](../settings/general.md#matchup-order), and the [create timing](lifecycle.md#per-league-create-timing) on a per-league basis. The **Subscribed only** toggle is on by default, so the table opens with just your subscribed leagues (turn it off to see all; the search field filters within whatever's visible). Click a league row to expand its configuration.

@@ -109,6 +109,24 @@ Every decision that could orphan or duplicate a channel is made only on evidence
 
 Turn management off from **EPG → Team EPG** to release a channel. Teamarr applies that during the next manual or scheduled generation: it removes the proven Teamarr-owned Dispatcharr channel, then its ownership and stream-membership records. If Teamarr cannot prove ownership or Dispatcharr deletion fails, the generation records the error so a manual replacement cannot be deleted accidentally. Deactivating a team is different: the channel, its number and its identity are kept, its streams are released, and its guide stops updating until the team is active again. Deleting a team removes its configuration and its proven Teamarr-owned channel immediately; a team with no managed channel can be deleted without a Dispatcharr connection.
 
+### Exception keywords on team channels
+
+By default a managed team channel ignores the [Exception Keywords](../channels/consolidation.md#exception-keywords) list: every stream matched to the team's game is attached to its one channel, including a stream an Ignore keyword drops from event channels.
+
+Set **Channels → Dispatcharr Output → Managed Team Channel Output → Exception keywords** to **Apply to team channels** to use the same list on team channels:
+
+- **Ignore**: the stream is not attached.
+- **Consolidate**: the stream stays on the team's channel.
+- **Separate**: the stream goes to a keyword channel for that team, named with the keyword label ("Detroit Lions (Spanish)").
+
+The keyword list and its matching are the ones event channels use (name terms, regex, guide programme, M3U group, source, pinned streams, and race feeds for the league). There is no second list.
+
+A keyword channel exists in Dispatcharr only while one of its streams is attached for a game, and is removed afterwards. Its channel number and tvg-id stay reserved, so it returns as the same channel for the next game. The number is the next free one in the managed team range. It uses the team's channel group, profiles and logo; when no team channel group is set, it goes in whichever group the team's main channel is in. It carries the team's guide. Recordings stay on the team's main channel, so a game with only a keyword stream is not recorded.
+
+`{exception_keyword}` can be used in the team template's channel name to place the label yourself, for example `{team_name} [{exception_keyword}]`. On the main channel it resolves empty and the brackets around it are dropped. Without it, the label is added in brackets after the name.
+
+Turning the setting off puts every stream back on the team's main channel and removes the keyword channels on the next run.
+
 The [Dashboard](../dashboard) lists managed team channels with their status and the streams of the game they are carrying. A stream can be removed from a team channel there for that game, and restored with **Undo**. The Dashboard's event-channel reset, expiry, reconciliation, orphan discovery, and deletion controls do not apply to persistent Team EPG channels.
 
 ## Team EPG Settings

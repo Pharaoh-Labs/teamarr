@@ -38,6 +38,7 @@ from teamarr.database.managed_team_channel_streams import (
     get_user_removed_team_streams,
 )
 from teamarr.database.managed_team_channels import list_owned_enabled_managed_team_channels
+from teamarr.database.managed_team_keyword_channels import list_keyword_channels
 from teamarr.database.settings import get_dispatcharr_settings, get_epg_settings
 from teamarr.database.stream_ordering_scopes import (
     resolve_managed_team_stream_ordering_rules,
@@ -94,6 +95,8 @@ class ManagedChannelModel(BaseModel):
     id: int
     channel_type: Literal["event", "team"] = "event"
     team_id: int | None = None
+    # A team's keyword channel (#1289): the keyword label. None on every other row.
+    exception_keyword: str | None = None
     event_epg_group_id: int | None = None  # Source group (provenance)
     event_id: str
     event_provider: str
@@ -290,6 +293,24 @@ class ChannelStreamsResponse(BaseModel):
     current_event: TeamChannelCurrentEvent | None = None
 
 
+# Ids at or below -KEYWORD_CHANNEL_ID_BASE name a team's keyword channel
+# (#1289); -1 .. above that are main team channels (-team_id).
+KEYWORD_CHANNEL_ID_BASE = 1_000_000_000
+
+
+def _team_channel_ref(conn, channel_id: int) -> tuple[int, str | None]:
+    """(team id, keyword label or None) for a negative Channels-page id."""
+    if -channel_id < KEYWORD_CHANNEL_ID_BASE:
+        return -channel_id, None
+    wanted = -channel_id - KEYWORD_CHANNEL_ID_BASE
+    for keyword_channel in list_keyword_channels(conn):
+        if keyword_channel.id == wanted:
+            return keyword_channel.team_id, keyword_channel.exception_keyword
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND, detail=f"Channel {channel_id} not found"
+    )
+
+
 def _effective_team_channel_logo(conn, team_channel: dict) -> str | None:
     """Match Team EPG artwork resolution, excluding the deprecated team override."""
     from teamarr.database.templates import get_template
@@ -402,6 +423,40 @@ def list_managed_channels(
             )
         )
 
+    # A team's keyword channels that exist right now (#1289), listed after
+    # their team. Their ids sit below KEYWORD_CHANNEL_ID_BASE so the stream
+    # routes can tell them from a main team channel's -team_id.
+    with get_db() as conn:
+        keyword_channels = list_keyword_channels(conn, present_only=True)
+    owners = {int(channel["team_id"]): channel for channel in team_channels}
+    for keyword_channel in keyword_channels:
+        owner = owners.get(keyword_channel.team_id)
+        if owner is None:
+            continue
+        team_models.append(
+            ManagedChannelModel(
+                id=-(KEYWORD_CHANNEL_ID_BASE + keyword_channel.id),
+                channel_type="team",
+                team_id=keyword_channel.team_id,
+                event_id=str(keyword_channel.team_id),
+                event_provider="teamarr",
+                tvg_id=keyword_channel.tvg_id,
+                channel_name=(
+                    f"{team_channel_names[keyword_channel.team_id]} "
+                    f"({keyword_channel.exception_keyword})"
+                ),
+                channel_number=keyword_channel.channel_number,
+                logo_url=team_channel_logos[keyword_channel.team_id],
+                dispatcharr_channel_id=keyword_channel.dispatcharr_channel_id,
+                dispatcharr_uuid=keyword_channel.dispatcharr_uuid,
+                event_name="Team keyword channel",
+                league=owner["primary_league"],
+                sport=owner["sport"],
+                exception_keyword=keyword_channel.exception_keyword,
+                sync_status=keyword_channel.sync_status,
+            )
+        )
+
     return ManagedChannelListResponse(
         channels=[
             ManagedChannelModel(
@@ -495,8 +550,8 @@ def get_managed_channel_streams(channel_id: int):
     from teamarr.database.channels import get_managed_channel
 
     if channel_id < 0:
-        team_id = -channel_id
         with get_db() as conn:
+            team_id, keyword = _team_channel_ref(conn, channel_id)
             team_channels = {
                 int(channel["team_id"]): channel
                 for channel in list_owned_enabled_managed_team_channels(conn)
@@ -507,11 +562,16 @@ def get_managed_channel_streams(channel_id: int):
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail=f"Channel {channel_id} not found",
                 )
-            streams = get_assigned_team_streams(conn, team_id)
-            removed = get_user_removed_team_streams(conn, team_id)
-            over_limit_ids = set(active_stream_ids(conn, team_id, max_streams=0)) - set(
-                active_stream_ids(conn, team_id)
-            )
+            streams = get_assigned_team_streams(conn, team_id, exception_keyword=keyword)
+            # A removed stream is listed on the channel it was taken off.
+            removed = [
+                row
+                for row in get_user_removed_team_streams(conn, team_id)
+                if (row.get("exception_keyword") or None) == keyword
+            ]
+            over_limit_ids = set(
+                active_stream_ids(conn, team_id, max_streams=0, exception_keyword=keyword)
+            ) - set(active_stream_ids(conn, team_id, exception_keyword=keyword))
             group_names = get_group_names_by_ids(
                 conn, [stream["source_group_id"] for stream in [*streams, *removed]]
             )
@@ -873,7 +933,9 @@ def _change_channel_stream(channel_id: int, stream_id: int, *, removing: bool) -
     try:
         if channel_id < 0:
             action = exclusion.remove_team_stream if removing else exclusion.restore_team_stream
-            action(get_db, channel_manager, -channel_id, stream_id)
+            with get_db() as conn:
+                team_id, _ = _team_channel_ref(conn, channel_id)
+            action(get_db, channel_manager, team_id, stream_id)
         else:
             action = exclusion.remove_event_stream if removing else exclusion.restore_event_stream
             action(get_db, channel_manager, channel_id, stream_id)

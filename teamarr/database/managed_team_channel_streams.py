@@ -208,9 +208,20 @@ def remove_team_stream_by_user(
     programme slot), so no sibling row keeps it on the channel. Returns the
     ids of the rows removed (empty = the stream is not on the channel).
     """
+    # The stream may be on the main channel or on one of the team's keyword
+    # channels (#1289); each shows its own game.
+    labels = [
+        row[0]
+        for row in conn.execute(
+            "SELECT DISTINCT exception_keyword FROM managed_team_channel_streams "
+            "WHERE team_id = ? AND removed_at IS NULL AND exception_keyword IS NOT NULL",
+            (team_id,),
+        )
+    ]
     current = [
         row
-        for row in get_assigned_team_streams(conn, team_id, now)
+        for label in (None, *labels)
+        for row in get_assigned_team_streams(conn, team_id, now, exception_keyword=label)
         if row["dispatcharr_stream_id"] == dispatcharr_stream_id
     ]
     if not current:

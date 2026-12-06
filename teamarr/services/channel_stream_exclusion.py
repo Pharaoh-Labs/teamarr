@@ -222,12 +222,25 @@ def _apply_team_change(
         if not row_ids:
             state = "is not on" if removing else "was not removed from"
             raise StreamNotOnChannel(f"Stream {stream_id} {state} team channel {team_id}")
-        ordered = active_stream_ids(conn, team_id)
-    dispatcharr_channel_id = channel["dispatcharr_channel_id"]
+        # The main channel and each keyword channel that exists (#1289): the
+        # stream was on one of them, and only a list that changed is pushed.
+        from teamarr.database.managed_team_keyword_channels import list_keyword_channels
+
+        targets = [(channel["dispatcharr_channel_id"], active_stream_ids(conn, team_id))]
+        for keyword_channel in list_keyword_channels(conn, team_id, present_only=True):
+            targets.append(
+                (
+                    keyword_channel.dispatcharr_channel_id,
+                    active_stream_ids(
+                        conn, team_id, exception_keyword=keyword_channel.exception_keyword
+                    ),
+                )
+            )
     try:
-        remote = _remote_streams(channel_manager, dispatcharr_channel_id)
-        if remote is not None and remote != ordered:
-            _push(channel_manager, dispatcharr_channel_id, ordered)
+        for dispatcharr_channel_id, ordered in targets:
+            remote = _remote_streams(channel_manager, dispatcharr_channel_id)
+            if remote is not None and remote != ordered:
+                _push(channel_manager, dispatcharr_channel_id, ordered)
     except Exception:
         with db_factory() as conn:
             mark_team_stream_rows(conn, row_ids, removed=not removing)
