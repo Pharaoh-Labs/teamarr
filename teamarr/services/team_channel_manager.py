@@ -570,18 +570,31 @@ class TeamChannelManager:
                 for team in list_enabled_managed_teams(conn)
                 if team.get("dispatcharr_channel_id")
             ]
+            # Each keyword channel is linked to its own guide entry, the
+            # team's guide under the keyword channel's tvg-id (#1289).
+            targets = [(team["dispatcharr_channel_id"], team["channel_id"], team) for team in teams]
+            for team in teams:
+                for keyword_channel in list_keyword_channels(conn, team["id"], present_only=True):
+                    label = f"{team.get('team_name')} ({keyword_channel.exception_keyword})"
+                    targets.append(
+                        (
+                            keyword_channel.dispatcharr_channel_id,
+                            keyword_channel.tvg_id,
+                            {"team_name": label, "channel_id": keyword_channel.tvg_id},
+                        )
+                    )
         if not teams:
             return result
         lookup = self._channels.build_epg_lookup(epg_source_id)
         associations: list[tuple[int, int]] = []
         team_by_channel: dict[int, dict] = {}
-        for team in teams:
-            epg_data = lookup.get(team["channel_id"])
+        for channel_id, tvg_id, team in targets:
+            epg_data = lookup.get(tvg_id)
             if not epg_data or not epg_data.get("id"):
                 result["not_found"] += 1
                 continue
-            associations.append((team["dispatcharr_channel_id"], epg_data["id"]))
-            team_by_channel[team["dispatcharr_channel_id"]] = team
+            associations.append((channel_id, epg_data["id"]))
+            team_by_channel[channel_id] = team
         try:
             # Only new or changed mappings reach Dispatcharr as work (#855).
             outcome = self._channels.apply_epg_associations(associations)

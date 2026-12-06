@@ -686,7 +686,8 @@ def get_all_team_xmltv(conn: Connection, team_ids: list[int] | None = None) -> l
         if team_ids:
             placeholders = ",".join("?" * len(team_ids))
             cursor = conn.execute(
-                f"""SELECT x.xmltv_content FROM team_epg_xmltv x
+                f"""SELECT x.xmltv_content, t.id AS team_id, t.channel_id
+                    FROM team_epg_xmltv x
                     JOIN teams t ON x.team_id = t.id
                     WHERE t.id IN ({placeholders}) AND t.active = 1
                     AND x.xmltv_content IS NOT NULL AND x.xmltv_content != ''""",
@@ -695,16 +696,69 @@ def get_all_team_xmltv(conn: Connection, team_ids: list[int] | None = None) -> l
         else:
             # Get XMLTV for all active teams only
             cursor = conn.execute(
-                """SELECT x.xmltv_content FROM team_epg_xmltv x
+                """SELECT x.xmltv_content, t.id AS team_id, t.channel_id
+                   FROM team_epg_xmltv x
                    JOIN teams t ON x.team_id = t.id
                    WHERE t.active = 1
                    AND x.xmltv_content IS NOT NULL AND x.xmltv_content != ''"""
             )
 
-        return [row["xmltv_content"] for row in cursor.fetchall()]
+        rows = cursor.fetchall()
     except Exception as e:
         logger.debug("[XMLTV] Failed to get team content: %s", e)
         return []
+    contents = [row["xmltv_content"] for row in rows]
+    # A team's keyword channels carry the team's guide (#1289): one copy per
+    # channel that exists in Dispatcharr right now, under its own tvg-id.
+    try:
+        from teamarr.database.managed_team_keyword_channels import list_keyword_channels
+
+        by_team: dict[int, list] = {}
+        for channel in list_keyword_channels(conn, present_only=True):
+            by_team.setdefault(channel.team_id, []).append(channel)
+        for row in rows:
+            for channel in by_team.get(row["team_id"], ()):
+                copy = retarget_team_xmltv(
+                    row["xmltv_content"],
+                    row["channel_id"],
+                    channel.tvg_id,
+                    channel.exception_keyword,
+                )
+                if copy:
+                    contents.append(copy)
+    except Exception as e:  # noqa: BLE001 - the main guide must not depend on this
+        logger.warning("[XMLTV] Keyword team channel guide skipped: %s", e)
+    return contents
+
+
+def retarget_team_xmltv(
+    xmltv_content: str, team_channel_id: str, tvg_id: str, exception_keyword: str
+) -> str | None:
+    """A team's guide rewritten for one of its keyword channels (#1289).
+
+    Same programmes, the keyword channel's tvg-id, and the keyword label
+    appended to the channel's display name. None when the content cannot be
+    read or holds nothing for the team's channel.
+    """
+    import xml.etree.ElementTree as ET
+
+    try:
+        root = ET.fromstring(xmltv_content)
+    except ET.ParseError:
+        return None
+    found = False
+    for element in list(root):
+        if element.tag == "channel" and element.get("id") == team_channel_id:
+            element.set("id", tvg_id)
+            for display in element.findall("display-name"):
+                display.text = f"{display.text or ''} ({exception_keyword})".strip()
+            found = True
+        elif element.tag == "programme" and element.get("channel") == team_channel_id:
+            element.set("channel", tvg_id)
+            found = True
+        else:
+            root.remove(element)
+    return ET.tostring(root, encoding="unicode") if found else None
 
 
 # =============================================================================
