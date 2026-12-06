@@ -162,6 +162,9 @@ def test_one_line_per_classified_stream_with_its_id_and_date(caplog):
     assert len(summary) == 1
     assert "id=5219936 'NBA 01: Suns vs. Rockets" in summary[0]
     assert "time=15:28:00" in summary[0] and "tz=America/New_York" in summary[0]
+    # The text the normalizer left, with what it took as a date masked out.
+    assert "norm='NBA 01: Suns vs. Rockets @ DATE_MASK TIME_MASK'" in summary[0]
+    assert "prefix=None" in summary[0]
     assert not [line for line in lines if "[NORMALIZE]" in line]
 
 
