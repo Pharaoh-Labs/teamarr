@@ -38,7 +38,7 @@ ESPN is the primary data provider (priority 0), serving 109 pre-configured leagu
 | Retry count | 3 | `ESPN_RETRY_COUNT` |
 | Max workers | 100 (team processing) / 8 (ESPN cache refresh) / 24 (event prefetch) | `ESPN_MAX_WORKERS` |
 
-`ESPN_MAX_WORKERS` sets the worker count for team processing and event prefetch. ESPN cache refresh uses at most eight workers; set the variable below eight to lower that limit. Startup refreshes an empty cache or one at least a day old. Refresh reuses soccer league slugs and NCAA conference trees for seven days. The refresh log reports provider HTTP outcomes separately from generation totals.
+`ESPN_MAX_WORKERS` sets the worker count for team processing and event prefetch. ESPN cache refresh uses at most eight workers; set the variable below eight to lower that limit. Startup and the scheduled run refresh a cache that is empty, at least a day old, or last completed by another Teamarr version (so an upgrade that adds leagues picks up their teams on restart). A refresh that failed or saved only part is tried again six hours later, not on every run; an empty cache is never held back, and a manual refresh always runs. If the soccer league directory cannot be read in full, the refresh goes on over the leagues already known and is reported as incomplete. Refresh reuses soccer league slugs and NCAA conference trees for seven days. The refresh log reports provider HTTP outcomes separately from generation totals.
 
 Retry logic uses exponential backoff: 0.5s → 1s → 2s → 4s (capped at 10s) with ±30% jitter. Rate limit (429) responses trigger longer backoff: 5s → 10s → 20s (capped at 60s), respecting the `Retry-After` header if present.
 

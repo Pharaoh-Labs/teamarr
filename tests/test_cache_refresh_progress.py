@@ -1,6 +1,7 @@
 """Cache refresh lifecycle and progress tests."""
 
 import time
+from datetime import UTC, datetime, timedelta
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -233,3 +234,124 @@ def test_conferences_skip_recent_trees_and_retry_old_ones(db_factory, monkeypatc
     fetch.side_effect = None
     assert refresher.refresh_conferences() == 1
     assert fetch.call_count == 3
+
+
+def _populate(db_factory):
+    with db_factory() as conn:
+        conn.execute(
+            "INSERT INTO team_cache(team_name, provider, provider_team_id, league, sport) "
+            "VALUES ('Test','espn','1','eng.1','soccer')"
+        )
+        conn.commit()
+
+
+def test_incomplete_refresh_is_not_retried_every_tick(db_factory):
+    """A refresh that failed or saved only part never advances last_full_refresh,
+    so the hourly tick repeated the whole refresh for as long as ESPN refused (#1329)."""
+    refresher = CacheRefresher(db_factory)
+    refresher._update_meta(1, 1, 1, None)
+    _populate(db_factory)
+    with db_factory() as conn:
+        conn.execute("UPDATE cache_meta SET last_full_refresh=datetime('now','-2 days')")
+        conn.commit()
+    assert refresher.needs_refresh(1)
+
+    refresher._update_meta(0, 0, 1, "Provider reads were denied or incomplete")
+    assert not refresher.needs_refresh(1)
+
+    hours = CacheRefresher.FAILED_REFRESH_RETRY_HOURS
+    with db_factory() as conn:
+        conn.execute(
+            "UPDATE cache_meta SET last_refresh_attempt=?",
+            ((datetime.now(UTC) - timedelta(hours=hours, minutes=1)).isoformat(),),
+        )
+        conn.commit()
+    assert refresher.needs_refresh(1)
+
+    # An empty cache is never held back: nothing works without it.
+    refresher._update_meta(0, 0, 1, "still refused")
+    assert not refresher.needs_refresh(1)
+    with db_factory() as conn:
+        conn.execute("DELETE FROM team_cache")
+        conn.execute("DELETE FROM league_cache")
+        conn.commit()
+    assert refresher.needs_refresh(1)
+
+
+def test_restart_on_another_version_refreshes_a_fresh_cache(db_factory, monkeypatch):
+    """A release can add leagues; their teams used to arrive with the restart (#1329)."""
+    refresher = CacheRefresher(db_factory)
+    refresher._update_meta(1, 1, 1, None)
+    _populate(db_factory)
+    assert not refresher.needs_refresh(1)
+
+    monkeypatch.setattr("teamarr.consumers.cache.refresh.VERSION", "9.9.9")
+    assert refresher.needs_refresh(1)
+    # An incomplete refresh on the new version leaves the upgrade owed one...
+    refresher._update_meta(0, 0, 1, "refused")
+    with db_factory() as conn:
+        assert conn.execute("SELECT last_refresh_version FROM cache_meta").fetchone()[0] != "9.9.9"
+    # ...and a complete one settles it.
+    refresher._update_meta(1, 1, 1, None)
+    assert not refresher.needs_refresh(1)
+
+
+def test_one_unreadable_soccer_league_does_not_abandon_the_refresh(db_factory, monkeypatch):
+    """A slug that fails without a 403 raised out of discovery and nothing was saved
+    for any provider (#1329). It is a partial refresh over the known leagues."""
+    call_metrics.reset()
+    refresher = CacheRefresher(db_factory=db_factory)
+    refresher._update_meta(23, 420, 1, None)
+    with db_factory() as conn:
+        conn.execute("DELETE FROM league_cache WHERE provider='espn'")
+        conn.execute(
+            "INSERT INTO league_cache(league_slug, provider, league_name, sport) "
+            "VALUES ('eng.1','espn','Premier League','soccer')"
+        )
+        conn.commit()
+    espn = ESPNClient()
+    provider = ESPNProvider(client=espn)
+    monkeypatch.setattr(provider, "get_supported_leagues", lambda: [])
+    monkeypatch.setattr(
+        "teamarr.consumers.cache.refresh.ProviderRegistry.get_all", lambda: [provider]
+    )
+    visited = []
+
+    def fetch(provider, progress, leagues):
+        visited.extend(leagues)
+        return [], []
+
+    monkeypatch.setattr(refresher, "_discover_from_provider", fetch)
+    saved = []
+    monkeypatch.setattr(refresher, "_save_cache", lambda *args: saved.append(args))
+    monkeypatch.setattr(refresher, "refresh_conferences", lambda: 0)
+    monkeypatch.setattr(refresher, "refresh_race_feeds", lambda: {})
+    monkeypatch.setattr(refresher, "_refresh_soccer_team_leagues", lambda: 0)
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        if len(requests) == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "items": [
+                        {"$ref": "http://sports.core.api.espn.com/v2/sports/soccer/leagues/1"}
+                    ]
+                },
+            )
+        return httpx.Response(404)
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as http:
+        espn._client = http
+        result = refresher.refresh()
+
+    assert not result["success"]
+    assert "saved complete leagues" in result["error"]
+    assert visited == ["eng.1"]  # the league already known is still visited
+    assert len(saved) == 1
+    with db_factory() as conn:
+        last_full, attempt = conn.execute(
+            "SELECT last_full_refresh, last_refresh_attempt FROM cache_meta WHERE id=1"
+        ).fetchone()
+    assert attempt and attempt >= last_full
