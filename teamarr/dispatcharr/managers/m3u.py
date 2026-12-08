@@ -506,6 +506,10 @@ class M3UManager:
             chunk = ids[start : start + chunk_size]
             url = "/api/channels/streams/?ids=" + ",".join(map(str, chunk))
             response = self._client.get(url)
+            if response is not None and response.status_code == 404:
+                # Dispatcharr uses get_list_or_404 for ?ids=, so 404 means none of
+                # the requested IDs exist in the catalog (valid empty answer, #1351).
+                continue
             if response is None or response.status_code != 200:
                 logger.warning(
                     "[M3U] Failed to fetch %d stream(s) by id: %s",
