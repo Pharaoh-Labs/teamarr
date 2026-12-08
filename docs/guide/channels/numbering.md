@@ -115,7 +115,7 @@ By default a keyword channel (an [exception keyword](consolidation.md#exception-
 
 A sub-channel takes no place in the range, so it never moves another channel, and it follows its main channel whenever that is renumbered.
 
-**The decimal comes from the Exception Keywords list.** Counting only keywords set to Sub-Consolidate or Separate (an Ignore keyword makes no channel), the first in the list is `.1`, the second `.2`, and so on. A keyword has the same decimal on every event and every team channel. A disabled keyword keeps its place, so switching one off does not shift the others; reordering the list does.
+**The decimal comes from the Exception Keywords list.** Counting only keywords that make a channel (Sub-Consolidate or Separate, or [Keyword channel on team channels](../epg/teams.md#exception-keywords-on-team-channels); a keyword that is Ignore everywhere makes none), the first in the list is `.1`, the second `.2`, and so on. A keyword has the same decimal on every event and every team channel. A disabled keyword keeps its place, so switching one off does not shift the others; reordering the list does.
 
 These keep whole numbers:
 

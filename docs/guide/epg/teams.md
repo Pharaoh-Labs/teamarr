@@ -120,6 +120,19 @@ Set **Channels → Dispatcharr Output → Managed Team Channel Output → Except
 
 The keyword list and its matching are the ones event channels use (name terms, regex, guide programme, M3U group, source, pinned streams, and race feeds for the league). There is no second list.
 
+**A keyword can do something else on team channels.** While the setting is on, each row of the Exception Keywords list has a **Team Channels** choice:
+
+| Team Channels | On a team channel |
+|---|---|
+| **Same as events** (default) | What the keyword's **Behavior** says, as above. |
+| **Keyword channel** | The stream goes to the team's keyword channel, even when the keyword is Ignore for event channels. |
+| **Main channel** | The stream stays on the team's main channel with the others. Event channels still do what Behavior says. |
+| **Ignore** | The stream is not attached to any team channel. |
+
+For example, a keyword set to Sub-Consolidate with Team Channels on **Ignore** gives each event its own channel for that feed and keeps the feed off team channels.
+
+The choice changes the behaviour only, never which keyword a stream matches. The rule that a matching Ignore keyword wins over the others reads the Team Channels choice on a team channel: a keyword ignored on team channels only wins there, and one ignored on event channels only does not. Race feeds have no Team Channels choice.
+
 A keyword channel exists in Dispatcharr only while one of its streams is attached for a game, and is removed afterwards. Its channel number and tvg-id stay reserved, so it returns as the same channel for the next game. The number is the next free one in the managed team range, or the team channel's number plus a decimal when [Keyword Sub-Channels](../channels/numbering.md#keyword-sub-channels) is on for team channels. It uses the team's channel group, profiles and logo; when no team channel group is set, it goes in whichever group the team's main channel is in. It carries the team's guide. Recordings stay on the team's main channel, so a game with only a keyword stream is not recorded.
 
 `{exception_keyword}` can be used in the team template's channel name to place the label yourself, for example `{team_name} [{exception_keyword}]`. On the main channel it resolves empty and the brackets around it are dropped. Without it, the label is added in brackets after the name.

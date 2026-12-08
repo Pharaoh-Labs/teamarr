@@ -726,9 +726,12 @@ class TeamChannelManager:
                     if behavior == "ignore":
                         result["ignored"] = result.get("ignored", 0) + 1
                         continue
-                    # Both remaining behaviours make a keyword channel on an
-                    # event ("consolidate" is the list's Sub-Consolidate). A
-                    # team has one channel per keyword either way.
+                    # Both of these make a keyword channel on an event
+                    # ("consolidate" is the list's Sub-Consolidate). A team
+                    # has one channel per keyword either way. A keyword set
+                    # to the main channel for teams (#1347) matches and is
+                    # left without a label, so its stream stays where an
+                    # unmarked one goes.
                     if label and behavior in ("consolidate", "separate"):
                         exception_keyword = label
                 attach_at, detach_at = compute_stream_window(
@@ -814,6 +817,13 @@ class TeamChannelManager:
         with the same evidence — stream name, guide programme, M3U group,
         the source that matched it. Returns ``(label, behavior)`` per matched
         stream. A database without the setting column reads as off.
+
+        Each keyword is read with its team behaviour (#1347,
+        ``for_team_channels``), so the check's own rules — Ignore outranks
+        the rest, evidence order, list order — are decided on what the
+        keyword does on a team channel. The behaviour can therefore also be
+        ``TEAM_MAIN_CHANNEL``: the keyword matched and the stream stays on
+        the team's main channel.
         """
         import sqlite3
 
@@ -831,8 +841,9 @@ class TeamChannelManager:
             get_exception_keywords,
             get_keywords_for_league,
         )
+        from teamarr.database.exception_keywords import for_team_channels
 
-        base = get_exception_keywords(conn)
+        base = for_team_channels(get_exception_keywords(conn))
         by_league: dict[str | None, list] = {}
 
         def route(matched: dict) -> tuple[str | None, str | None]:

@@ -2053,7 +2053,15 @@ CREATE TABLE IF NOT EXISTS consolidation_exception_keywords (
     -- User-set precedence among keywords that match the same stream (#931):
     -- lower wins. NULL = never ordered, sorted by label after the ordered ones,
     -- which is the alphabetical order every install had before.
-    sort_order INTEGER
+    sort_order INTEGER,
+
+    -- What the keyword does on a managed team channel (#1347), read only
+    -- while settings.managed_team_channel_exception_keywords is on.
+    -- NULL = the same as `behavior`; 'ignore' = the stream is not attached;
+    -- 'main' = it stays on the team's main channel; 'channel' = it goes to
+    -- the team's keyword channel.
+    team_behavior TEXT
+        CHECK(team_behavior IS NULL OR team_behavior IN ('ignore', 'main', 'channel'))
 );
 
 -- Default language keywords are NOT seeded here (#726): executescript runs on

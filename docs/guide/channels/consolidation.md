@@ -86,6 +86,8 @@ A keyword never fires on a word the event itself is named with: the *Spanish* ke
 
 The Exception Keywords card is only *shown* in Consolidate mode, but stored keywords are checked on every run regardless of mode — a keyword's behavior overrides the global mode per-stream (an **Ignore** keyword drops its streams even in Separate mode).
 
+On a managed team channel the list applies only when [exception keywords are applied to team channels](../epg/teams.md#exception-keywords-on-team-channels), and each keyword can then be given a different behavior there with **Team Channels** on its row.
+
 Keyword placement is **enforced every generation**: if a stream should move between a main channel and its keyword variant (because keywords, stream names, or a matched programme's title changed), it's moved, and the main channel is always kept on the lower channel number than its variants.
 
 ## Race Feeds

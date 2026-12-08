@@ -33,6 +33,8 @@ router = APIRouter()
 
 
 ExceptionBehavior = Literal["consolidate", "separate", "ignore"]
+# On a managed team channel (#1347): "same" follows `behavior`.
+TeamBehavior = Literal["same", "ignore", "main", "channel"]
 
 
 # =============================================================================
@@ -128,6 +130,14 @@ class ExceptionKeywordCreate(_MatchSources):
         default="consolidate",
         description="How to handle matched streams",
     )
+    team_behavior: TeamBehavior = Field(
+        default="same",
+        description=(
+            "What the keyword does on a managed team channel, while exception keywords "
+            "apply to team channels: same (as behavior), ignore, main (the team's main "
+            "channel) or channel (the team's keyword channel)"
+        ),
+    )
     enabled: bool = True
 
 
@@ -142,6 +152,7 @@ class ExceptionKeywordUpdate(_MatchSources):
     label: str | None = Field(None, min_length=1)
     match_terms: str | None = None
     behavior: ExceptionBehavior | None = None
+    team_behavior: TeamBehavior | None = None
     enabled: bool | None = None
 
     @field_validator("match_terms")
@@ -158,6 +169,8 @@ class ExceptionKeywordResponse(BaseModel):
     match_terms: str
     match_term_list: list[str]
     behavior: str
+    # "same" | "ignore" | "main" | "channel" (#1347)
+    team_behavior: str = "same"
     enabled: bool
     created_at: str | None = None
     m3u_group_pattern: str | None = None
@@ -181,6 +194,7 @@ def _to_response(kw: ExceptionKeyword) -> "ExceptionKeywordResponse":
         match_terms=kw.match_terms,
         match_term_list=kw.match_term_list,
         behavior=kw.behavior,
+        team_behavior=kw.team_behavior or "same",
         enabled=kw.enabled,
         created_at=kw.created_at.isoformat() if kw.created_at else None,
         m3u_group_pattern=kw.m3u_group_pattern,
@@ -292,6 +306,7 @@ def create_keyword(request: ExceptionKeywordCreate):
                 match_terms=request.match_terms.strip(),
                 behavior=request.behavior,
                 enabled=request.enabled,
+                team_behavior=request.team_behavior,
                 **sources,
             )
             keyword = db_get_keyword(conn, keyword_id)
@@ -352,6 +367,7 @@ def update_keyword(keyword_id: int, request: ExceptionKeywordUpdate):
                 match_terms=request.match_terms,
                 behavior=request.behavior,
                 enabled=request.enabled,
+                team_behavior=request.team_behavior,
                 **sources,
             )
             keyword = db_get_keyword(conn, keyword_id)

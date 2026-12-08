@@ -759,7 +759,8 @@ def sub_channel_positions(conn: Connection) -> dict[str, int]:
     """Keyword label (lowercased) to its decimal, from the Exception Keywords list order.
 
     The first keyword that makes its own channel (Sub-Consolidate or Separate,
-    never Ignore) is ``.1``, the second ``.2``.
+    or a keyword channel on team channels alone, #1347; never a keyword that is
+    Ignore everywhere) is ``.1``, the second ``.2``.
     A disabled keyword keeps its place, so switching one off does not move the
     others. Only nine fit in one decimal digit (``.10`` is ``.1``): a keyword
     past the ninth has no entry and its channel keeps a whole number. Race
@@ -775,7 +776,7 @@ def sub_channel_positions(conn: Connection) -> dict[str, int]:
     positions: dict[str, int] = {}
     for keyword in keywords:
         label = (keyword.label or "").strip().lower()
-        if keyword.behavior == "ignore" or not label or label in positions:
+        if not keyword.makes_a_channel or not label or label in positions:
             continue
         if len(positions) >= MAX_SUB_CHANNEL:
             break
