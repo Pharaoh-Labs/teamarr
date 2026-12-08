@@ -11,14 +11,17 @@ from teamarr.dispatcharr.managers.m3u import M3UManager
 
 
 class _Client:
-    def __init__(self, fail_urls=()):
+    def __init__(self, fail_urls=(), not_found_urls=()):
         self.urls: list[str] = []
         self.fail_urls = set(fail_urls)
+        self.not_found_urls = set(not_found_urls)
 
     def get(self, url):
         self.urls.append(url)
         if url in self.fail_urls:
             return SimpleNamespace(status_code=500, json=lambda: None)
+        if url in self.not_found_urls:
+            return SimpleNamespace(status_code=404, json=lambda: {"detail": "Not found."})
         ids = [int(i) for i in url.split("ids=")[1].split(",")]
         return SimpleNamespace(
             status_code=200,
@@ -63,3 +66,25 @@ def test_known_stream_ids_empty_input_makes_no_request():
     client = _Client()
     assert M3UManager(client).known_stream_ids([]) == set()
     assert client.urls == []
+
+
+def test_known_stream_ids_treats_404_as_empty_chunk():
+    """Dispatcharr get_list_or_404 returns 404 when no requested id exists (#1351)."""
+    client = _Client(not_found_urls={"/api/channels/streams/?ids=1,2"})
+    assert M3UManager(client).known_stream_ids([1, 2], chunk_size=2) == set()
+    assert M3UManager(client).known_stream_ids([1, 2, 3], chunk_size=2) == {3}
+
+
+def test_known_stream_ids_404_plus_failed_chunk_still_returns_none():
+    """A 404 chunk does not mask a real failure in another chunk (#1351)."""
+    client = _Client(
+        not_found_urls={"/api/channels/streams/?ids=1,2"},
+        fail_urls={"/api/channels/streams/?ids=3"},
+    )
+    assert M3UManager(client).known_stream_ids([1, 2, 3], chunk_size=2) is None
+
+
+def test_get_streams_by_ids_treats_404_as_empty_chunk():
+    client = _Client(not_found_urls={"/api/channels/streams/?ids=1,2"})
+    assert M3UManager(client).get_streams_by_ids([1, 2], chunk_size=2) == []
+    assert [s.id for s in M3UManager(client).get_streams_by_ids([1, 2, 3], chunk_size=2)] == [3]
