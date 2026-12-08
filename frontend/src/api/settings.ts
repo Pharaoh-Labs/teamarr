@@ -336,6 +336,8 @@ export interface ExceptionKeyword extends KeywordMatchSources {
   match_terms: string
   match_term_list: string[]
   behavior: "consolidate" | "separate" | "ignore"
+  // On a managed team channel (#1347); "same" follows `behavior`
+  team_behavior: "same" | "ignore" | "main" | "channel"
   enabled: boolean
   created_at: string | null
   // Precedence among keywords matching one stream (#931); null = never ordered
@@ -697,6 +699,7 @@ export async function updateExceptionKeyword(
     label: string
     match_terms: string
     behavior: string
+    team_behavior: string
     enabled: boolean
   } & KeywordMatchSources>
 ): Promise<ExceptionKeyword> {

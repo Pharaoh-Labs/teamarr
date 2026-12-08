@@ -29,6 +29,7 @@ import {
   useCreateExceptionKeyword,
   useDeleteExceptionKeyword,
   useChannelNumberingSettings,
+  useSettings,
 } from "@/hooks/useSettings"
 import {
   updateExceptionKeyword,
@@ -37,6 +38,14 @@ import {
 } from "@/api/settings"
 import { KeywordSourcesEditor } from "@/components/KeywordSourcesEditor"
 import { EMPTY_SOURCES, countSources } from "@/lib/keyword-sources"
+
+// What each Team Channels choice does (#1347), shown as the select's hover text.
+const TEAM_BEHAVIOR_HELP: Record<string, string> = {
+  same: "Team channels do what this keyword's Behavior says.",
+  channel: "The stream goes to a keyword channel for the team, such as \"Detroit Lions (Spanish)\".",
+  main: "The stream stays on the team's main channel.",
+  ignore: "The stream is not attached to any team channel.",
+}
 
 /**
  * Exception Keywords management — streams matching these terms get special
@@ -51,6 +60,11 @@ export function ExceptionKeywordsCard() {
   const createKeyword = useCreateExceptionKeyword()
   const deleteKeyword = useDeleteExceptionKeyword()
   const { data: channelNumbering } = useChannelNumberingSettings()
+  // The team column (#1347) means something only while the list applies to
+  // team channels at all (Dispatcharr Output → Managed Team Channel Output).
+  const { data: settings } = useSettings()
+  const teamColumn = !!settings?.dispatcharr.managed_team_channel_exception_keywords
+  const columnCount = teamColumn ? 7 : 6
 
   const [newKeyword, setNewKeyword] = useState({ label: "", match_terms: "", behavior: "consolidate" })
   const [editingKeyword, setEditingKeyword] = useState<{ id: number; label: string; match_terms: string } | null>(null)
@@ -176,6 +190,12 @@ export function ExceptionKeywordsCard() {
           The label is used for channel naming, the {"{exception_keyword}"} template variable and group patterns.
           When several keywords match one stream, an Ignore keyword always wins; otherwise the one higher in
           this list does.
+          {teamColumn && (
+            <>
+              {" "}Team Channels sets what a keyword does on a managed team channel when that should differ
+              from its event channels.
+            </>
+          )}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -188,6 +208,7 @@ export function ExceptionKeywordsCard() {
                 <TableHead className="w-32">Label</TableHead>
                 <TableHead>Match Terms (comma-separated)</TableHead>
                 <TableHead className="w-40">Behavior</TableHead>
+                {teamColumn && <TableHead className="w-44">Team Channels</TableHead>}
                 <TableHead className="w-20"></TableHead>
               </TableRow>
             </TableHeader>
@@ -291,6 +312,33 @@ export function ExceptionKeywordsCard() {
                       <option value="ignore">Ignore</option>
                     </Select>
                   </TableCell>
+                  {teamColumn && (
+                    <TableCell>
+                      <Select
+                        value={kw.team_behavior ?? "same"}
+                        onChange={async (e) => {
+                          try {
+                            await updateExceptionKeyword(kw.id, { team_behavior: e.target.value })
+                            keywordsQuery.refetch()
+                            toast.success("Updated team channel behavior")
+                          } catch (err) {
+                            toast.error(
+                              err instanceof Error ? err.message : "Failed to update team channel behavior"
+                            )
+                          }
+                        }}
+                        className="w-44 h-8"
+                        disabled={editingKeyword?.id === kw.id}
+                        aria-label={`What ${kw.label} does on team channels`}
+                        title={TEAM_BEHAVIOR_HELP[kw.team_behavior ?? "same"]}
+                      >
+                        <option value="same">Same as events</option>
+                        <option value="channel">Keyword channel</option>
+                        <option value="main">Main channel</option>
+                        <option value="ignore">Ignore</option>
+                      </Select>
+                    </TableCell>
+                  )}
                   <TableCell>
                     <div className="flex gap-1">
                       {editingKeyword?.id === kw.id ? (
@@ -336,7 +384,7 @@ export function ExceptionKeywordsCard() {
                 </TableRow>
                 {sourcesFor === kw.id && (
                   <TableRow>
-                    <TableCell colSpan={6}>
+                    <TableCell colSpan={columnCount}>
                       <KeywordSourcesEditor
                         initial={{
                           m3u_group_pattern: kw.m3u_group_pattern,
@@ -356,7 +404,7 @@ export function ExceptionKeywordsCard() {
               ))}
               {(!keywordsQuery.data?.keywords || keywordsQuery.data.keywords.length === 0) && (
                 <TableRow>
-                  <TableCell colSpan={6} className="py-4 text-center text-muted-foreground">
+                  <TableCell colSpan={columnCount} className="py-4 text-center text-muted-foreground">
                     No exception keywords defined
                   </TableCell>
                 </TableRow>

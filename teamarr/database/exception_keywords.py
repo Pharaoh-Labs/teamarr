@@ -7,7 +7,7 @@ Exception keywords control how duplicate streams are handled during event matchi
 import json
 import logging
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import cached_property
 from sqlite3 import Connection
@@ -16,6 +16,16 @@ from typing import Any, Literal
 logger = logging.getLogger(__name__)
 
 ExceptionBehavior = Literal["consolidate", "separate", "ignore"]
+
+# What a keyword does on a managed team channel (#1347). The column stores
+# NULL for "same": the keyword does there what it does on an event channel.
+TeamBehavior = Literal["same", "ignore", "main", "channel"]
+TEAM_BEHAVIORS: tuple[str, ...] = ("same", "ignore", "main", "channel")
+
+# The behaviour the team channel router reads for a stream that stays on the
+# team's main channel. Never stored in `behavior` and never seen by an event
+# channel: it exists only in the list `for_team_channels` builds.
+TEAM_MAIN_CHANNEL = "main"
 
 
 @dataclass
@@ -43,6 +53,23 @@ class ExceptionKeyword:
     event_group_ids: list[int] = field(default_factory=list)
     # Precedence among keywords matching one stream (#931); None = unordered.
     sort_order: int | None = None
+    # On a managed team channel (#1347): None = the same as ``behavior``.
+    team_behavior: str | None = None
+
+    @property
+    def team_channel_behavior(self) -> str:
+        """What this keyword does on a team channel: ``ignore``,
+        ``TEAM_MAIN_CHANNEL``, or a behaviour that makes a keyword channel."""
+        if self.team_behavior == "channel":
+            return "consolidate"
+        if self.team_behavior in ("ignore", TEAM_MAIN_CHANNEL):
+            return self.team_behavior
+        return self.behavior
+
+    @property
+    def makes_a_channel(self) -> bool:
+        """Whether a stream of this keyword can get its own channel, event or team."""
+        return self.behavior != "ignore" or self.team_behavior == "channel"
 
     @property
     def match_term_list(self) -> list[str]:
@@ -176,7 +203,26 @@ def _row_to_keyword(row) -> ExceptionKeyword:
         streams=_load_json_list(col("streams")),
         event_group_ids=_load_json_list(col("event_group_ids")),
         sort_order=col("sort_order"),
+        team_behavior=col("team_behavior") or None,
     )
+
+
+def for_team_channels(keywords: list[ExceptionKeyword]) -> list[ExceptionKeyword]:
+    """The list as a team channel reads it (#1347): each keyword carries its
+    team behaviour in ``behavior``.
+
+    The keyword check is the event channels' own and decides on ``behavior``
+    alone, including the rule that a matching Ignore keyword outranks the
+    others (#931). Handing it this list makes that rule read the team
+    behaviours, so a keyword ignored on team channels only wins there and one
+    ignored on event channels only does not.
+    """
+    return [
+        kw
+        if kw.team_channel_behavior == kw.behavior
+        else replace(kw, behavior=kw.team_channel_behavior)  # type: ignore[arg-type]
+        for kw in keywords
+    ]
 
 
 def _in_precedence_order(keywords: list[ExceptionKeyword]) -> list[ExceptionKeyword]:
@@ -293,6 +339,7 @@ def create_keyword(
     stream_pattern: str | None = None,
     streams: list[dict] | None = None,
     event_group_ids: list[int] | None = None,
+    team_behavior: TeamBehavior | None = None,
 ) -> int:
     """Create a new exception keyword entry.
 
@@ -305,6 +352,8 @@ def create_keyword(
         enabled: Whether the keyword is active
         m3u_group_pattern, m3u_groups, stream_pattern, streams, event_group_ids:
             Match sources (#893), see ExceptionKeyword
+        team_behavior: What it does on a managed team channel (#1347);
+            None or "same" = the same as ``behavior``
 
     Returns:
         New keyword ID
@@ -312,8 +361,8 @@ def create_keyword(
     cursor = conn.execute(
         """INSERT INTO consolidation_exception_keywords
            (label, match_terms, behavior, enabled, m3u_group_pattern, m3u_groups,
-            stream_pattern, streams, event_group_ids)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            stream_pattern, streams, event_group_ids, team_behavior)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             label,
             match_terms,
@@ -324,6 +373,7 @@ def create_keyword(
             stream_pattern or None,
             _dump_json_list(streams),
             _dump_json_list(event_group_ids),
+            None if team_behavior in (None, "same") else team_behavior,
         ),
     )
     conn.commit()
@@ -351,11 +401,13 @@ def update_keyword(
     stream_pattern: str | None = None,
     streams: list[dict] | None = None,
     event_group_ids: list[int] | None = None,
+    team_behavior: TeamBehavior | None = None,
 ) -> bool:
     """Update an exception keyword.
 
     Only updates fields that are explicitly provided (not None). For the
-    match sources, an empty string/list clears the source.
+    match sources, an empty string/list clears the source. ``team_behavior``
+    ``"same"`` clears the team channel choice (#1347).
 
     Args:
         conn: Database connection
@@ -386,6 +438,10 @@ def update_keyword(
     if enabled is not None:
         updates.append("enabled = ?")
         values.append(int(enabled))
+
+    if team_behavior is not None:
+        updates.append("team_behavior = ?")
+        values.append(None if team_behavior == "same" else team_behavior)
 
     for column, text in (
         ("m3u_group_pattern", m3u_group_pattern),
