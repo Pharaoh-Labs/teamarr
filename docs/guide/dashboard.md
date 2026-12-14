@@ -17,14 +17,19 @@ A read-only strip across the top shows system health at a glance:
 | Item | Shows |
 |------|-------|
 | **Dispatcharr** | Connection state — Connected (green), Disconnected (amber), Error (red, hover for the message), or Not configured |
-| **Last generated** | When the last run finished (relative time) and its duration, color-coded by staleness: green under a day, amber 1–3 days, red over 3 days or failed. Shows *Generating…* with a spinner during an active run, and a muted "Never generated" before the first run |
+| **Last successful generation** | When the last successful run finished and how long it took. Shows **None recorded** if the retained history has no successful run. |
+| **Last attempt** | The outcome and time of a failed, partial, or canceled run. This appears if the attempt is newer than the last success. |
+| **Next scheduled run** | The next run time in your display time zone. Shows **Manual only** if you turn off scheduling. Shows **Schedule unavailable** if scheduling is on but the scheduler cannot give a next run time. |
 | **Managed channels** | Active Teamarr channel count recorded by the last generation run |
 | **Matched** | Overall stream match rate, color-coded (only shown when match data exists) |
 | **Media servers** | Appears only when a configured Emby, Jellyfin, Channels DVR, or Plex server has failed its post-generation refresh on three or more consecutive runs. Hover for the server, failure count, and last error. A single miss stays quiet — this catches a server that has quietly stopped refreshing (a moved host, an expired key) |
 | **EPG URL** | The XMLTV URL with a one-click **Copy** button — this is where you grab the URL for Dispatcharr |
 
 {: .note }
-During a generation run, the channel and match-rate values show a spinner until fresh numbers land.
+Teamarr warns you when two scheduled start times pass without another run.
+It counts from the most recent finished attempt in retained history and waits one extra minute.
+The warning stays hidden during a run or when scheduling is off.
+During a run, **Generating…** appears, and the channel and match-rate values show a spinner.
 
 ## Getting Started
 

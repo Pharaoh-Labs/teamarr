@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import { toast } from "sonner"
 import { CircleCheckBig, CircleX, TriangleAlert, Clock, Tv, Target, Copy, Check, LoaderCircle } from "lucide-react"
 import { useDispatcharrStatus } from "@/hooks/useSettings"
@@ -6,9 +6,7 @@ import { useMatchRate, matchRateColor } from "@/hooks/useMatchRate"
 import { useDateFormat } from "@/hooks/useDateFormat"
 import { useGenerationProgress } from "@/hooks/useGenerationProgress"
 import { getTeamXmltvUrl } from "@/api/epg"
-import type { MediaServerHealth, ProcessingRun } from "@/api/epg"
-
-const DAY_MS = 24 * 60 * 60 * 1000
+import type { GenerationHealth, MediaServerHealth, ProcessingRun } from "@/api/epg"
 
 // While a run is active the strip's values are mid-recompute — this spinner
 // renders in their place until the run finishes and the fresh numbers land.
@@ -25,31 +23,24 @@ function formatDuration(ms: number | null | undefined): string | null {
 
 /**
  * Read-only health strip for the Dashboard (epic 7rfd). Answers "is my system
- * healthy?" at a glance: Dispatcharr connection, last generation (status +
- * relative time + duration, color-coded by staleness), live channel count, and
- * a copy button for the XMLTV URL. No chip navigation — the lone control is the
- * URL copy.
+ * healthy?" at a glance: Dispatcharr connection, generation outcome and schedule,
+ * managed channel count, and a copy button for the XMLTV URL.
  */
 export function StatusStrip({
   lastRun,
+  generation,
   mediaServers,
 }: {
   lastRun?: ProcessingRun
+  generation?: GenerationHealth
   mediaServers?: MediaServerHealth[]
 }) {
   const dispatcharr = useDispatcharrStatus()
   const matchRate = useMatchRate()
-  const { formatRelativeTime } = useDateFormat()
-  const { isGenerating } = useGenerationProgress()
+  const { formatDateTime } = useDateFormat()
+  const { isGenerating: generationActive } = useGenerationProgress()
+  const isGenerating = generationActive || generation?.in_progress
   const [copied, setCopied] = useState(false)
-
-  // Clock for the staleness chip: state instead of Date.now()-in-render
-  // (render purity), refreshed each minute so the color also updates live.
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 60_000)
-    return () => clearInterval(id)
-  }, [])
 
   const epgUrl = `${window.location.origin}${getTeamXmltvUrl()}`
 
@@ -93,29 +84,13 @@ export function StatusStrip({
     dLabel = "Disconnected"
   }
 
-  // --- Last generated chip ---
-  const finishedAt = lastRun?.completed_at ?? lastRun?.started_at ?? null
-  const ageMs = finishedAt ? now - new Date(finishedAt).getTime() : null
-  const failed = lastRun ? lastRun.status === "failed" || lastRun.status === "cancelled" : false
-
-  // Color: red if never/failed or >3 days; amber 1–3 days; green <1 day.
-  let genColor = "text-muted-foreground"
-  let GenIcon = Clock
-  if (!lastRun) {
-    GenIcon = Clock
-  } else if (failed) {
-    genColor = "text-red-500"
-    GenIcon = CircleX
-  } else if (ageMs != null && ageMs > 3 * DAY_MS) {
-    genColor = "text-red-500"
-    GenIcon = TriangleAlert
-  } else if (ageMs != null && ageMs > DAY_MS) {
-    genColor = "text-amber-500"
-    GenIcon = TriangleAlert
-  } else {
-    genColor = "text-green-600"
-    GenIcon = CircleCheckBig
-  }
+  const success = generation?.last_success
+  const attempt = generation?.unresolved_attempt
+  const genDuration = formatDuration(success?.duration_ms)
+  const overdue = generation?.overdue && !isGenerating
+  let scheduleLabel = formatDateTime(generation?.next_run_at ?? null)
+  if (generation?.schedule === "manual") scheduleLabel = "Manual only"
+  if (generation?.schedule === "unavailable") scheduleLabel = "Schedule unavailable"
 
   // --- Media servers chip (#649): only when a server has failed on
   // consecutive runs — a single miss is noise, three hours of misses is not.
@@ -124,8 +99,6 @@ export function StatusStrip({
     .map((s) => `${s.server} (${s.kind}): ${s.consecutive_failures} failed runs${s.last_error ? ` — ${s.last_error}` : ""}`)
     .join("\n")
 
-  const genWhen = finishedAt ? formatRelativeTime(finishedAt) : "Never generated"
-  const genDuration = formatDuration(lastRun?.duration_ms)
   const liveChannels = lastRun?.channels?.active
 
   return (
@@ -139,25 +112,47 @@ export function StatusStrip({
 
       <span className="hidden h-4 w-px bg-border sm:inline-block" />
 
-      {/* Last generated */}
       <div className="flex items-center gap-2">
-        {isGenerating ? (
-          <LoaderCircle className="h-4 w-4 animate-spin text-primary" />
+        {success ? (
+          <CircleCheckBig className="h-4 w-4 text-green-600" />
         ) : (
-          <GenIcon className={`h-4 w-4 ${genColor}`} />
+          <Clock className="h-4 w-4 text-muted-foreground" />
         )}
-        <span className="text-muted-foreground">Last generated</span>
-        {isGenerating ? (
-          <span className="font-medium text-muted-foreground">Generating…</span>
-        ) : (
-          <>
-            <span className="font-medium">{genWhen}</span>
-            {genDuration && !failed && (
-              <span className="text-xs text-muted-foreground">({genDuration})</span>
-            )}
-          </>
+        <span className="text-muted-foreground">Last successful generation</span>
+        <span className="font-medium">
+          {success ? formatDateTime(success.finished_at) : generation ? "None recorded" : "—"}
+        </span>
+        {genDuration && (
+          <span className="text-xs text-muted-foreground">({genDuration})</span>
         )}
       </div>
+
+      {attempt && (
+        <div className="flex items-center gap-2">
+          <CircleX className="h-4 w-4 text-red-500" />
+          <span className="text-muted-foreground">Last attempt</span>
+          <span className="font-medium capitalize">{attempt.status}</span>
+          <span>{formatDateTime(attempt.finished_at)}</span>
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        {overdue ? (
+          <TriangleAlert className="h-4 w-4 text-amber-500" />
+        ) : (
+          <Clock className="h-4 w-4 text-muted-foreground" />
+        )}
+        <span className="text-muted-foreground">Next scheduled run</span>
+        <span className="font-medium">{scheduleLabel}</span>
+        {overdue && <span className="font-medium text-amber-600">Missed scheduled runs</span>}
+      </div>
+
+      {isGenerating && (
+        <div className="flex items-center gap-2">
+          <Spinner />
+          <span className="font-medium text-muted-foreground">Generating…</span>
+        </div>
+      )}
 
       <span className="hidden h-4 w-px bg-border sm:inline-block" />
 

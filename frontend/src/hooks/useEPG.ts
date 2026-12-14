@@ -93,6 +93,7 @@ export function useClearAllRuns() {
     mutationFn: () => statsApi.clearAllRuns(),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["runs"] })
+      queryClient.invalidateQueries({ queryKey: ["stats"] })
     },
   })
 }
