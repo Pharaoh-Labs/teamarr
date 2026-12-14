@@ -39,6 +39,8 @@ docker compose up -d
   other keyword's stream gets its own channel for that team. Off by default. Each keyword can be set to
   do something else on team channels than on event channels (keyword channel, main channel or ignore).
   See [exception keywords on team channels](docs/guide/epg/teams.md#exception-keywords-on-team-channels).
+- Generation run records include [per-source measurements](docs/reference/architecture/api-layer.md#per-source-generation-measurements)
+  for diagnosing slow runs.
 - Keyword channels can be numbered as sub-channels of their main channel (`5012.1`), for event channels,
   team channels or both. Off by default.
   See [keyword sub-channels](docs/guide/channels/numbering.md#keyword-sub-channels).

@@ -9,6 +9,7 @@ contract, and the v90 migration that re-keys pre-existing data.
 
 import contextlib
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -29,6 +30,7 @@ from teamarr.database.stats import (
     get_matched_streams,
 )
 from teamarr.services.stream_filter import FilterResult
+from teamarr.utilities import source_timing
 
 SCHEMA_PATH = Path(__file__).resolve().parents[2] / "teamarr" / "database" / "schema.sql"
 
@@ -185,6 +187,55 @@ def test_group_creates_no_run_row_and_reports_timings(monkeypatch):
     assert [r["run_type"] for r in rows] == ["full_epg"]
     assert set(result.phase_timings) >= {"fetch", "match"}
     assert result.to_run_summary()["id"] == group.id
+
+
+def test_source_measurements_are_scoped_to_each_summary(monkeypatch):
+    conn, group = _seeded_group()
+    second_id = _group(conn, name="Another source")
+    proc = _processor_with_zero_matches(conn, monkeypatch)
+    parent = create_run(conn, run_type="full_epg")
+    clock = 0.0
+    monkeypatch.setattr(source_timing, "perf_counter", lambda: clock)
+
+    def match(*args, **kwargs):
+        nonlocal clock
+        clock += 2
+        if args[1].id == group.id:
+            with source_timing.measure_provider_request():
+                clock += 3
+        return BatchMatchResult(cache_hits=1)
+
+    monkeypatch.setattr(proc, "_match_streams", match)
+    batch = proc.process_all_groups(run_enforcement=False, run_id=parent.id)
+    first, second = batch.group_summaries()
+    assert first["id"] == group.id
+    assert first["elapsed_seconds"] == 5
+    assert first["provider_wait_seconds"] == 3
+    assert first["fetched"] == first["after_filter"] == first["cached"] == 1
+    assert second["id"] == second_id
+    assert second["elapsed_seconds"] == 2
+    assert second["provider_wait_seconds"] == 0
+
+
+def test_overlapping_requests_count_once_and_worker_context_does_not_leak(monkeypatch):
+    clock = 0.0
+    monkeypatch.setattr(source_timing, "perf_counter", lambda: clock)
+
+    def request():
+        nonlocal clock
+        with source_timing.measure_provider_request():
+            clock += 3
+
+    with ThreadPoolExecutor(max_workers=1) as pool, source_timing.measure_source() as timing:
+        with source_timing.measure_provider_request():
+            clock += 2
+            pool.submit(source_timing.carry_source_timing(request)).result()
+            clock += 1
+        # Work on the same worker without the wrapper has no source.
+        pool.submit(request).result()
+
+    assert timing.elapsed_seconds == 9
+    assert timing.provider_wait_seconds == 6
 
 
 def test_details_keyed_on_parent_run_or_skipped(monkeypatch):

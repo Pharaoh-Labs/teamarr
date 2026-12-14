@@ -69,6 +69,7 @@ from teamarr.database.leagues import get_leagues_bulk
 from teamarr.services import SportsDataService
 from teamarr.utilities.event_status import is_event_final
 from teamarr.utilities.fuzzy_match import normalize_text
+from teamarr.utilities.source_timing import carry_source_timing
 
 logger = logging.getLogger(__name__)
 
@@ -849,10 +850,11 @@ class StreamMatcher:
 
         if concurrent_slots:
             workers = min(PREFETCH_MAX_WORKERS, len(concurrent_slots))
+            get_events = carry_source_timing(self._service.get_events)
             with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="prefetch") as executor:
                 futures = {
                     executor.submit(
-                        self._service.get_events,
+                        get_events,
                         slot.league,
                         slot.fetch_date,
                         cache_only=slot.cache_only,
