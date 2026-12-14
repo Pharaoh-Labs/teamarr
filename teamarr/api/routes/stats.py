@@ -18,6 +18,7 @@ from teamarr.database.stats import (
     get_current_stats,
     get_recent_runs,
 )
+from teamarr.services.generation_attention import get_generation_attention
 from teamarr.services.generation_health import get_generation_health
 from teamarr.services.homepage_stats import compute_live_stats, get_homepage_kpis
 
@@ -41,11 +42,13 @@ def get_stats():
     - Last 24 hour summary
     - Breakdown by run type
     - Generation health: last success, unresolved attempt, and schedule status
+    - Generation notices for repeated guide or provider failures and missing sources
     """
 
     with get_db() as conn:
         stats = get_current_stats(conn)
         stats["generation_health"] = get_generation_health(conn)
+        stats["generation_attention"] = get_generation_attention(conn)
         return stats
 
 
