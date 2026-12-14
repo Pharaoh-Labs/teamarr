@@ -161,11 +161,6 @@ def finalize_stats_run(
     if result.media_server_outcomes:
         stats_run.extra_metrics["media_servers"] = list(result.media_server_outcomes)
 
-    # Per-phase wall time so run-to-run comparisons (and perf regressions)
-    # are visible in the run summary instead of requiring log archaeology.
-    if result.phase_timings:
-        stats_run.extra_metrics["phase_timings"] = dict(result.phase_timings)
-
     with db_factory() as conn:
         active_channels = get_all_managed_channels(conn, include_deleted=False)
         stats_run.channels_active = len(active_channels)

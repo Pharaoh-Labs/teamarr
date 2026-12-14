@@ -34,12 +34,63 @@ import type { ProcessingRun, MatchedStream, FailedMatch } from "@/api/epg"
 // ---------------------------------------------------------------------------
 
 function formatDuration(ms: number | null): string {
-  if (!ms) return "-"
+  if (ms == null) return "-"
   const seconds = Math.round(ms / 1000)
   if (seconds < 60) return `${seconds}s`
   const mins = Math.floor(seconds / 60)
   const secs = seconds % 60
   return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`
+}
+
+const phaseLabels: Record<string, string> = {
+  m3u_refresh: "Playlist refresh",
+  teams: "Team EPG",
+  groups: "Source processing",
+  channel_reassign: "Channel numbering",
+  team_channels: "Team channels",
+  stream_ordering: "Stream ordering",
+  xmltv_save: "Save XMLTV",
+  dispatcharr_epg_refresh: "Dispatcharr guide refresh",
+  deletions: "Channel deletion",
+  reconciliation: "Channel reconciliation",
+  stream_audit: "Stream audit",
+  cleanup: "Cleanup",
+  media_server_refresh: "Media server refresh (background)",
+}
+
+function RunDuration({ run }: { run: ProcessingRun }) {
+  const timings = run.extra_metrics?.phase_timings
+  const phases = timings && typeof timings === "object" && !Array.isArray(timings)
+    ? Object.entries(timings).filter(([, seconds]) => Number.isFinite(seconds) && seconds >= 0)
+    : []
+  const duration = formatDuration(run.duration_ms)
+
+  if (phases.length === 0) {
+    return (
+      <>
+        {duration}
+        {run.status !== "running" && (
+          <span className="block text-xs text-muted-foreground">Timing unavailable</span>
+        )}
+      </>
+    )
+  }
+
+  return (
+    <details>
+      <summary className="cursor-pointer rounded-sm py-1 focus-visible:outline-2 focus-visible:outline-ring">
+        {duration} <span className="text-xs text-muted-foreground">· Phase timings</span>
+      </summary>
+      <dl className="mt-1 space-y-1 text-left text-xs">
+        {phases.map(([phase, seconds]) => (
+          <div key={phase} className="flex justify-between gap-2">
+            <dt>{phaseLabels[phase] ?? phase.replaceAll("_", " ")}</dt>
+            <dd className="shrink-0 tabular-nums">{seconds.toLocaleString(undefined, { maximumFractionDigits: 2 })} s</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  )
 }
 
 function formatBytes(bytes: number | undefined | null): string {
@@ -352,7 +403,7 @@ export function RunHistoryTable({ runs, onFixStream }: RunHistoryTableProps) {
     {
       key: "duration",
       header: "Duration",
-      cell: (run) => formatDuration(run.duration_ms),
+      cell: (run) => <RunDuration run={run} />,
     },
     {
       key: "size",
