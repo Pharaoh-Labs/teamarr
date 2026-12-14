@@ -6,6 +6,7 @@ groups, remove).
 """
 
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from sqlite3 import Connection
 
 # Defaults, also the values before the settings existed (#997).
@@ -36,6 +37,12 @@ class SourceLifecyclePolicy:
     @property
     def idle_days_named(self) -> int:
         return self.idle_days + NAMED_IDLE_GRACE_DAYS
+
+    def missing_removal_deadline(self, last_seen: datetime | None) -> datetime | None:
+        """Earliest removal time for an eligible hand-made source."""
+        if self.missing_delete_days <= 0 or last_seen is None:
+            return None
+        return last_seen + timedelta(days=self.missing_delete_days)
 
 
 def load_policy(conn: Connection) -> SourceLifecyclePolicy:

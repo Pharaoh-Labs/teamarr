@@ -36,6 +36,8 @@ docker compose up -d
 - The Dashboard shows your last successful generation and next scheduled run.
   It flags missed runs and shows failed attempts separately.
   See [Dashboard status](docs/guide/dashboard.md#status-strip).
+- [Needs attention](docs/guide/dashboard.md#needs-attention) shows missing sources,
+  missed runs, and repeated guide or sports data failures with links to investigate.
 - Teamarr warns you when ESPN refuses a request and schedules or guide data can be incomplete.
   See [the ESPN warning](docs/guide/troubleshooting.md#espn-http-403-warning).
 - Exception keywords can apply to managed team channels: an Ignore keyword's stream is left off, and any

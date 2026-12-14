@@ -57,6 +57,7 @@ class ProcessingResult:
 
     # Errors
     errors: list[str] = field(default_factory=list)
+    guide_read_ok: bool | None = None
 
     def to_run_summary(self) -> dict:
         """Compact per-group entry for the parent run's extra_metrics.groups.
@@ -76,6 +77,7 @@ class ProcessingResult:
             "programmes": self.programmes_generated,
             "phase_timings": self.phase_timings,
             "error": "; ".join(self.errors) if self.errors else None,
+            "guide_read_ok": self.guide_read_ok,
         }
 
     def to_dict(self) -> dict:

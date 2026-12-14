@@ -60,6 +60,12 @@ class EPGProgramIndex:
         # programme search. An empty index with no reason means the guide WAS
         # read and held nothing for these streams — a different verdict.
         self.unavailable = unavailable
+        # None means no guide read was needed. This does not change matching.
+        self.guide_read_ok: bool | None = False if unavailable else None
+
+    def record_guide_read(self, ok: bool) -> None:
+        """Preserve a failed read even if another guide supplied programmes."""
+        self.guide_read_ok = ok and self.guide_read_ok is not False
 
     # ------------------------------------------------------------------ build
     @classmethod
@@ -148,6 +154,7 @@ class EPGProgramIndex:
 
         programs_by_program_tvg: dict[str, list[DispatcharrProgram]] = {}
         uncached_tvgs: list[str] = []
+        read_failed = False
         for program_tvg in streams_by_program:
             if program_cache is not None and _cache_key(program_tvg) in program_cache:
                 programs_by_program_tvg[program_tvg] = program_cache[_cache_key(program_tvg)]
@@ -159,6 +166,7 @@ class EPGProgramIndex:
             with ThreadPoolExecutor(max_workers=workers) as executor:
                 for program_tvg, programs in executor.map(fetch, uncached_tvgs):
                     if programs is None:
+                        read_failed = True
                         # A later group can retry an incomplete read.
                         continue
                     programs_by_program_tvg[program_tvg] = programs
@@ -187,7 +195,10 @@ class EPGProgramIndex:
             start_iso,
             end_iso,
         )
-        return cls(by_tvg)
+        index = cls(by_tvg)
+        if streams_by_program:
+            index.record_guide_read(not read_failed)
+        return index
 
     # ----------------------------------------------------------------- lookup
     def lookup(
