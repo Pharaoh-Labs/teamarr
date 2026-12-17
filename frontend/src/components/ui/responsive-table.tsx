@@ -136,7 +136,7 @@ export function ResponsiveTable<T>({
                       <span className="shrink-0 text-xs text-muted-foreground">
                         {c.mobileLabel ?? c.header}
                       </span>
-                      <span className="text-right">{c.cell(row)}</span>
+                       <div className="text-right">{c.cell(row)}</div>
                     </div>
                   ))}
                 </div>

@@ -42,6 +42,8 @@ docker compose up -d
 - Keyword channels can be numbered as sub-channels of their main channel (`5012.1`), for event channels,
   team channels or both. Off by default.
   See [keyword sub-channels](docs/guide/channels/numbering.md#keyword-sub-channels).
+- Open phase timings in [Generation History](docs/guide/dashboard.md#generation-history)
+  to see how long each recorded step took.
 
 ## Matching Performance
 
