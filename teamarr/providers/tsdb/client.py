@@ -36,6 +36,7 @@ from teamarr.core import LeagueMappingSource
 from teamarr.providers.base_client import BaseHTTPClient
 from teamarr.utilities import call_metrics
 from teamarr.utilities.cache import TTLCache, make_cache_key
+from teamarr.utilities.source_timing import measure_provider_request
 
 logger = logging.getLogger(__name__)
 
@@ -268,6 +269,7 @@ class TSDBClient(BaseHTTPClient):
     BACKOFF_MAX = 120.0
     BACKOFF_MAX_RETRIES = 5
 
+    @measure_provider_request()
     def _request(self, endpoint: str, params: dict | None = None) -> dict | None:
         """Make HTTP request with rate limiting and retry logic.
 

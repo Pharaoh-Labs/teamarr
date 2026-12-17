@@ -31,6 +31,7 @@ import httpx
 
 from teamarr.utilities import call_metrics
 from teamarr.utilities.provider_health import mark_espn_read_denied
+from teamarr.utilities.source_timing import measure_provider_request
 
 logger = logging.getLogger(__name__)
 
@@ -271,6 +272,7 @@ class BaseHTTPClient:
         jitter = capped * RETRY_JITTER * (2 * random.random() - 1)
         return max(0.1, capped + jitter)
 
+    @measure_provider_request()
     def _request_json(
         self,
         url: str,
