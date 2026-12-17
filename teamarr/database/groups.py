@@ -1231,7 +1231,8 @@ def get_stale_groups(conn: Connection) -> list[dict]:
 def delete_group(conn: Connection, group_id: int) -> bool:
     """Delete an event EPG group.
 
-    Note: This will cascade delete all managed_channels for this group.
+    Managed channels lose this group's provenance. Generation cleans up the
+    group's stream memberships without removing feeds from other sources.
 
     Args:
         conn: Database connection

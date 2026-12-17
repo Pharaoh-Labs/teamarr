@@ -567,11 +567,11 @@ class EventGroupProcessor(
 
             run_step("orphan_cleanup", orphan_step)
 
-            # 5. Disabled group cleanup: delete channels from disabled groups
+            # 5. Source cleanup: detach feeds from disabled or deleted sources.
             def disabled_step() -> int:
                 deleted = lifecycle_service.cleanup_disabled_groups().get("deleted") or []
                 if deleted:
-                    logger.info(f"Disabled group cleanup: deleted {len(deleted)} channels")
+                    logger.info(f"Source cleanup: deleted {len(deleted)} channels")
                 return len(deleted)
 
             run_step("disabled_groups", disabled_step)

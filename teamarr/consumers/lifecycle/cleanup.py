@@ -969,7 +969,7 @@ class ChannelCleanup(_LifecycleHost):
         return result
 
     def cleanup_disabled_groups(self) -> dict:
-        """Clean up streams/channels from disabled event groups.
+        """Clean up streams/channels from disabled or deleted event groups.
 
         When a group is DISABLED, its contribution is cleaned up at the next EPG
         generation (so users can re-enable without losing everything). The cleanup
@@ -977,6 +977,9 @@ class ChannelCleanup(_LifecycleHost):
         then delete the channel only if it has no active streams left. This protects
         consolidated/multi-source channels — disabling one source must not delete a
         channel still fed by other enabled groups (teamarr-5xou).
+
+        Deleted sources no longer have a group row, but active memberships can
+        still carry their source ID (#1372). Apply the same stream-level cleanup.
 
         Returns:
             Dict with 'deleted', 'detached', and 'errors' lists/counts
@@ -986,6 +989,7 @@ class ChannelCleanup(_LifecycleHost):
             get_managed_channels_for_group,
             remove_stream_from_channel,
         )
+        from teamarr.database.channels.crud import get_deleted_source_ids_with_active_streams
         from teamarr.database.groups import get_all_groups
 
         result: dict = {"deleted": [], "detached": 0, "errors": []}
@@ -993,18 +997,21 @@ class ChannelCleanup(_LifecycleHost):
         try:
             with self._db_factory() as conn:
                 all_groups = get_all_groups(conn, include_disabled=True)
-                disabled_groups = [g for g in all_groups if not g.enabled]
-                if not disabled_groups:
+                sources = [
+                    (g.id, g.name, f"Group '{g.name}' disabled")
+                    for g in all_groups
+                    if not g.enabled
+                ]
+                sources.extend(
+                    (source_id, f"#{source_id}", f"Source group #{source_id} deleted")
+                    for source_id in get_deleted_source_ids_with_active_streams(conn)
+                )
+                if not sources:
                     return result
 
-                logger.info(
-                    f"Checking {len(disabled_groups)} disabled group(s) for channel cleanup..."
-                )
+                logger.info("Checking %d disabled or deleted sources for cleanup", len(sources))
 
-                for group in disabled_groups:
-                    group_id = group.id
-                    group_name = group.name
-
+                for group_id, group_name, reason in sources:
                     # Channels touched by this group (created by it OR carrying its streams).
                     channels = get_managed_channels_for_group(conn, group_id, include_deleted=False)
 
@@ -1012,6 +1019,21 @@ class ChannelCleanup(_LifecycleHost):
                         try:
                             active = get_channel_streams(conn, channel.id)
                             from_group = [s for s in active if s.source_group_id == group_id]
+
+                            if len(from_group) == len(active):
+                                # Confirm the channel deletion before clearing its last
+                                # memberships. A failed delete must leave a deleted source
+                                # discoverable so the next generation can retry it.
+                                if self.delete_managed_channel(conn, channel.id, reason=reason):
+                                    result["detached"] += len(from_group)
+                                    result["deleted"].append(
+                                        {
+                                            "group": group_name,
+                                            "channel_number": channel.channel_number,
+                                            "channel_name": channel.channel_name,
+                                        }
+                                    )
+                                continue
 
                             # Detach only this group's streams (Dispatcharr + DB).
                             for stream in from_group:
@@ -1024,24 +1046,10 @@ class ChannelCleanup(_LifecycleHost):
                                     conn,
                                     channel.id,
                                     stream.dispatcharr_stream_id,
-                                    reason=f"Group '{group_name}' disabled",
+                                    reason=reason,
                                 )
                                 result["detached"] += 1
-
-                            # Delete the channel only if nothing else feeds it now.
-                            remaining = [s for s in active if s.source_group_id != group_id]
-                            if not remaining:
-                                if self.delete_managed_channel(
-                                    conn, channel.id, reason=f"Group '{group_name}' disabled"
-                                ):
-                                    result["deleted"].append(
-                                        {
-                                            "group": group_name,
-                                            "channel_number": channel.channel_number,
-                                            "channel_name": channel.channel_name,
-                                        }
-                                    )
-                            else:
+                            if from_group:
                                 conn.commit()
                         except Exception as e:
                             result["errors"].append(
@@ -1053,12 +1061,12 @@ class ChannelCleanup(_LifecycleHost):
                             )
 
         except Exception as e:
-            logger.exception("Error cleaning up disabled groups")
+            logger.exception("Error cleaning up disabled or deleted sources")
             result["errors"].append({"error": str(e)})
 
         if result["deleted"] or result["detached"]:
             logger.info(
-                "Disabled-group cleanup: detached %d stream(s), deleted %d channel(s)",
+                "Source cleanup: detached %d stream(s), deleted %d channel(s)",
                 result["detached"],
                 len(result["deleted"]),
             )

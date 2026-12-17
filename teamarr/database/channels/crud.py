@@ -383,7 +383,8 @@ def get_managed_channels_for_group(
     deleted_clause = "" if include_deleted else "AND mc.deleted_at IS NULL"
     membership_clause = (
         "(mcs.removed_at IS NULL OR mc.deleted_at IS NOT NULL)"
-        if include_deleted else "mcs.removed_at IS NULL"
+        if include_deleted
+        else "mcs.removed_at IS NULL"
     )
     cursor = conn.execute(
         f"""SELECT DISTINCT mc.* FROM managed_channels mc
@@ -396,6 +397,21 @@ def get_managed_channels_for_group(
         (group_id, group_id),
     )
     return [ManagedChannel.from_row(dict(row)) for row in cursor.fetchall()]
+
+
+def get_deleted_source_ids_with_active_streams(conn: Connection) -> list[int]:
+    """Find deleted sources that still feed active core channels."""
+    rows = conn.execute(
+        f"""SELECT DISTINCT mcs.source_group_id
+            FROM managed_channel_streams mcs
+            JOIN managed_channels mc ON mc.id = mcs.managed_channel_id
+            LEFT JOIN event_epg_groups g ON g.id = mcs.source_group_id
+            WHERE mcs.removed_at IS NULL AND mc.deleted_at IS NULL
+              AND mcs.source_group_id IS NOT NULL AND g.id IS NULL
+              {_core_owner_clause(conn, "mc.")}
+            ORDER BY mcs.source_group_id"""
+    )
+    return [row[0] for row in rows]
 
 
 def get_channels_pending_deletion(conn: Connection) -> list[ManagedChannel]:

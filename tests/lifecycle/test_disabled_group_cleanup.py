@@ -1,4 +1,4 @@
-"""Tests for stream-level disabled-group cleanup (teamarr-5xou).
+"""Tests for stream-level cleanup of disabled or deleted sources.
 
 Disabling a source group must detach only that group's streams and delete a
 channel only when nothing else feeds it — so consolidated/multi-source channels
@@ -42,6 +42,10 @@ def _run(service, groups, channels_for_group, streams_by_channel):
             side_effect=lambda conn, cid, include_removed=False: streams_by_channel.get(cid, []),
         ),
         patch("teamarr.database.channels.remove_stream_from_channel") as rm,
+        patch(
+            "teamarr.database.channels.crud.get_deleted_source_ids_with_active_streams",
+            return_value=[],
+        ),
     ):
         result = service.cleanup_disabled_groups()
     return result, rm
@@ -113,3 +117,56 @@ def test_no_disabled_groups_is_noop(service):
     assert result == {"deleted": [], "detached": 0, "errors": []}
     rm.assert_not_called()
     service.delete_managed_channel.assert_not_called()
+
+
+@pytest.mark.parametrize("has_other_source", [True, False])
+def test_clean_up_channel_after_source_is_deleted(db_factory, has_other_source):
+    from teamarr.consumers.lifecycle.service import ChannelLifecycleService
+    from teamarr.database.channels import (
+        add_stream_to_channel,
+        create_managed_channel,
+        get_channel_streams,
+        get_managed_channel,
+    )
+    from teamarr.database.groups import delete_group
+
+    with db_factory() as conn:
+        conn.executemany(
+            "INSERT INTO event_epg_groups (id, name, leagues) VALUES (?, ?, '[]')",
+            [(38, "Deleted source"), (52, "Other source")],
+        )
+        channel_id = create_managed_channel(
+            conn, 38, "123", "espn", "event-123", "Event", dispatcharr_channel_id=100
+        )
+        add_stream_to_channel(conn, channel_id, 1, source_group_id=38, match_method="fuzzy")
+        if has_other_source:
+            add_stream_to_channel(conn, channel_id, 2, source_group_id=52)
+            add_stream_to_channel(conn, channel_id, 3)  # No known provenance; leave it alone.
+        assert delete_group(conn, 38)
+        assert get_managed_channel(conn, channel_id).event_epg_group_id is None
+
+    manager = MagicMock()
+    manager.get_channel.return_value.streams = (1, 2, 3) if has_other_source else (1,)
+    manager.delete_channel.return_value.success = False
+    svc = ChannelLifecycleService(
+        db_factory=db_factory, sports_service=MagicMock(), channel_manager=manager
+    )
+
+    if not has_other_source:
+        # A failed remote deletion must not erase the evidence needed for the retry.
+        assert not svc.cleanup_disabled_groups()["deleted"]
+        with db_factory() as conn:
+            assert [s.dispatcharr_stream_id for s in get_channel_streams(conn, channel_id)] == [1]
+        manager.delete_channel.return_value.success = True
+
+    result = svc.cleanup_disabled_groups()
+    assert result["errors"] == []
+    assert result["detached"] == 1
+    assert len(result["deleted"]) == (0 if has_other_source else 1)
+    with db_factory() as conn:
+        assert (get_managed_channel(conn, channel_id).deleted_at is None) == has_other_source
+        remaining = {s.dispatcharr_stream_id for s in get_channel_streams(conn, channel_id)}
+        assert remaining == ({2, 3} if has_other_source else set())
+    if has_other_source:
+        manager.delete_channel.assert_not_called()
+        manager.update_channel.assert_called_once_with(100, {"streams": [2, 3]})
