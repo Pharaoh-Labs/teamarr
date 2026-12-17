@@ -1717,7 +1717,7 @@ def update_group_by_id(group_id: int, request: GroupUpdate):
 def delete_group_by_id(group_id: int) -> dict:
     """Delete an event EPG group.
 
-    Warning: This will cascade delete all managed channels for this group.
+    Generation detaches this source's streams and retires channels left empty.
     """
 
     with get_db() as conn:
