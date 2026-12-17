@@ -237,6 +237,7 @@ class BatchMatchResult:
 
     # Aggregated stats
     aggregator: ResultAggregator = field(default_factory=ResultAggregator)
+    guide_read_ok: bool | None = None
 
     @property
     def total(self) -> int:

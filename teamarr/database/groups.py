@@ -1194,6 +1194,20 @@ def mark_group_source_missing(conn: Connection, group_id: int) -> None:
     )
 
 
+def get_generation_attention_sources(conn: Connection) -> list[dict]:
+    """Enabled sources eligible for a missing-source or guide-read notice."""
+    return [
+        dict(row)
+        for row in conn.execute("""
+            SELECT id, name, source_missing, source_last_seen,
+                   is_channel_source, managed, epg_match_enabled
+            FROM event_epg_groups
+            WHERE enabled = 1 AND (source_missing = 1 OR epg_match_enabled = 1)
+            ORDER BY name, id
+        """)
+    ]
+
+
 def get_stale_groups(conn: Connection) -> list[dict]:
     """Return enabled groups whose M3U source channel-group is gone (stale).
 

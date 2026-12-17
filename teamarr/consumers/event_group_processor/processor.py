@@ -758,6 +758,7 @@ class EventGroupProcessor(
             result.streams_unmatched = match_result.unmatched_stream_count
             result.match_result_count = match_result.matched_count
             result.streams_cached = match_result.cache_hits
+            result.guide_read_ok = match_result.guide_read_ok
 
             # Count matcher-level exclusions (matched but excluded by league/event_final)
             for r in match_result.results:

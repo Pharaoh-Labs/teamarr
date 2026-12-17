@@ -36,6 +36,34 @@ export interface StatsResponse {
   avg_duration_ms: number
   last_run: string | null
   media_server_health?: MediaServerHealth[]
+  generation_health: GenerationHealth
+  generation_attention: GenerationNotice[]
+}
+
+interface GenerationNoticeBase {
+  name: string
+  last_success_at: string | null
+}
+
+export type GenerationNotice = GenerationNoticeBase & (
+  | { kind: "source_missing"; source_id: number; removal_at: string | null }
+  | { kind: "guide_failed"; source_id: number }
+  | { kind: "provider_failed" }
+)
+
+interface GenerationOutcome {
+  status: "completed" | "failed" | "partial" | "cancelled"
+  finished_at: string | null
+  duration_ms: number | null
+}
+
+export interface GenerationHealth {
+  last_success: GenerationOutcome | null
+  unresolved_attempt: GenerationOutcome | null
+  in_progress: boolean
+  schedule: "manual" | "unavailable" | "scheduled"
+  next_run_at: string | null
+  overdue: boolean
 }
 
 /** Per-server refresh health over recent runs (#649). */

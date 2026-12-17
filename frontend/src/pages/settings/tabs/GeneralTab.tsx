@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { toast } from "sonner"
 import { LoaderCircle, Play, ExternalLink, RefreshCw } from "lucide-react"
 import { useGenerationProgress } from "@/hooks/useGenerationProgress"
@@ -160,6 +160,13 @@ function UpdateNotificationsForm({ initial }: { initial: UpdateCheckSettings }) 
 }
 
 export function GeneralTab({ settings }: { settings: AllSettings }) {
+  useEffect(() => {
+    if (window.location.hash === "#schedule") {
+      const schedule = document.getElementById("schedule")
+      schedule?.focus({ preventScroll: true })
+      schedule?.scrollIntoView()
+    }
+  }, [])
   const schedulerStatus = useSchedulerStatus()
   const updateScheduler = useUpdateSchedulerSettings()
   const updateEPG = useUpdateEPGSettings()
@@ -372,7 +379,7 @@ export function GeneralTab({ settings }: { settings: AllSettings }) {
       {/* Tile 2: Schedule */}
       <Card>
         <CardHeader>
-          <CardTitle>Schedule</CardTitle>
+          <CardTitle id="schedule" tabIndex={-1} className="scroll-mt-24">Schedule</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="space-y-4">
