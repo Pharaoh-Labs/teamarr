@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef, type ReactNode } from "react"
+import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { cancelGeneration as cancelGenerationAPI } from "@/api/epg"
 import { GenerationContext, type GenerationStatus } from "@/hooks/useGenerationProgress"
@@ -71,6 +72,7 @@ export function GenerationProvider({ children }: { children: ReactNode }) {
   const onCompleteRef = useRef<((result: GenerationStatus["result"]) => void) | null>(null)
   const pollIntervalRef = useRef<number | null>(null)
   const backgroundPollRef = useRef<number | null>(null)
+  const queryClient = useQueryClient()
 
   const updateToast = useCallback((status: GenerationStatus | null, isStarting: boolean = false) => {
     const phase = isStarting ? "Starting EPG generation..." : getPhaseLabel(status)
@@ -87,6 +89,8 @@ export function GenerationProvider({ children }: { children: ReactNode }) {
 
   const handleComplete = useCallback((data: GenerationStatus) => {
     setIsGenerating(false)
+    queryClient.invalidateQueries({ queryKey: ["stats"] })
+    queryClient.invalidateQueries({ queryKey: ["runs"] })
 
     // Convert to success, cancelled, or error toast
     if (data.status === "complete") {
@@ -114,7 +118,7 @@ export function GenerationProvider({ children }: { children: ReactNode }) {
       onCompleteRef.current(data.result)
       onCompleteRef.current = null
     }
-  }, [])
+  }, [queryClient])
 
   const reconnectToGeneration = useCallback(() => {
     // Use polling instead of SSE for reconnection (more reliable)
