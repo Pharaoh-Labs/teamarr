@@ -37,7 +37,7 @@ export function StatusStrip({
 }) {
   const dispatcharr = useDispatcharrStatus()
   const matchRate = useMatchRate()
-  const { formatDateTime } = useDateFormat()
+  const { formatDateTime, formatDateTimeWithRelative } = useDateFormat()
   const { isGenerating: generationActive } = useGenerationProgress()
   const isGenerating = generationActive || generation?.in_progress
   const [copied, setCopied] = useState(false)
@@ -86,7 +86,11 @@ export function StatusStrip({
 
   const success = generation?.last_success
   const attempt = generation?.unresolved_attempt
+  const freshness = generation?.last_success_freshness
   const genDuration = formatDuration(success?.duration_ms)
+  const SuccessIcon = freshness && freshness !== "fresh" ? TriangleAlert : CircleCheckBig
+  const successTone =
+    freshness === "very_stale" ? "text-red-500" : freshness === "stale" ? "text-amber-500" : "text-green-600"
   const overdue = generation?.overdue && !isGenerating
   let scheduleLabel = formatDateTime(generation?.next_run_at ?? null)
   if (generation?.schedule === "manual") scheduleLabel = "Manual only"
@@ -114,13 +118,13 @@ export function StatusStrip({
 
       <div className="flex items-center gap-2">
         {success ? (
-          <CircleCheckBig className="h-4 w-4 text-green-600" />
+          <SuccessIcon className={`h-4 w-4 ${successTone}`} />
         ) : (
           <Clock className="h-4 w-4 text-muted-foreground" />
         )}
         <span className="text-muted-foreground">Last successful generation</span>
         <span className="font-medium">
-          {success ? formatDateTime(success.finished_at) : generation ? "None recorded" : "—"}
+          {success ? formatDateTimeWithRelative(success.finished_at) : generation ? "None recorded" : "—"}
         </span>
         {genDuration && (
           <span className="text-xs text-muted-foreground">({genDuration})</span>
@@ -132,7 +136,7 @@ export function StatusStrip({
           <CircleX className="h-4 w-4 text-red-500" />
           <span className="text-muted-foreground">Last attempt</span>
           <span className="font-medium capitalize">{attempt.status}</span>
-          <span>{formatDateTime(attempt.finished_at)}</span>
+          <span>{formatDateTimeWithRelative(attempt.finished_at)}</span>
         </div>
       )}
 

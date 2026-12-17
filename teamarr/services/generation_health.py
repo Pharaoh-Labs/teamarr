@@ -1,10 +1,10 @@
 """Dashboard generation status from retained run history and the scheduler."""
 
+from datetime import datetime
 from sqlite3 import Connection
 
 from teamarr.consumers.generation_status import is_in_progress
 from teamarr.consumers.scheduler import (
-    GENERATION_START_GRACE_SECONDS,
     get_scheduler_status,
     next_cron_run,
     scheduler_now,
@@ -13,13 +13,38 @@ from teamarr.consumers.scheduler import (
 from teamarr.database.settings import get_epg_settings, get_scheduler_settings
 from teamarr.database.stats import get_generation_outcomes
 
+MISSED_RUN_GRACE_SECONDS = 60
+STALE_AFTER_SECONDS = 24 * 60 * 60
+VERY_STALE_AFTER_SECONDS = 3 * 24 * 60 * 60
+
+
+def _seconds_past(moment: datetime, now: datetime) -> float:
+    """Real seconds from ``moment`` to ``now``, both aware."""
+    return seconds_until(now, moment)
+
+
+def _freshness(finished_at: datetime, now: datetime) -> str:
+    """Grade the age of a success: stale after a day, very_stale after three days."""
+    age = _seconds_past(finished_at, now)
+    if age >= VERY_STALE_AFTER_SECONDS:
+        return "very_stale"
+    if age >= STALE_AFTER_SECONDS:
+        return "stale"
+    return "fresh"
+
 
 def get_generation_health(conn: Connection) -> dict:
-    """Summarize the latest attempt, last success, and current generation schedule."""
+    """Summarize the latest attempt, last success, and current generation schedule.
+
+    With scheduling off there is no slot to miss, so the last success is graded
+    by age in ``last_success_freshness`` instead. With scheduling on that key
+    stays None and missed runs show through ``overdue``.
+    """
     last, success = get_generation_outcomes(conn)
     in_progress = is_in_progress()
     health = {
         "last_success": success,
+        "last_success_freshness": None,
         "unresolved_attempt": last if last != success else None,
         "in_progress": in_progress,
         "schedule": "manual",
@@ -27,6 +52,8 @@ def get_generation_health(conn: Connection) -> dict:
         "overdue": False,
     }
     if not get_scheduler_settings(conn).enabled:
+        if success and success["finished_at"]:
+            health["last_success_freshness"] = _freshness(success["finished_at"], scheduler_now())
         return health
 
     scheduler = get_scheduler_status()
@@ -46,7 +73,7 @@ def get_generation_health(conn: Connection) -> dict:
         if not in_progress and last and last["finished_at"]:
             first_due = next_cron_run(cron, last["finished_at"].astimezone(now.tzinfo))
             second_due = next_cron_run(cron, first_due)
-            health["overdue"] = seconds_until(now, second_due) >= GENERATION_START_GRACE_SECONDS
+            health["overdue"] = _seconds_past(second_due, now) >= MISSED_RUN_GRACE_SECONDS
     except (ValueError, KeyError):
         # An invalid or impossible schedule must not break the Dashboard.
         pass

@@ -47,6 +47,7 @@ interface GenerationOutcome {
 
 export interface GenerationHealth {
   last_success: GenerationOutcome | null
+  last_success_freshness: "fresh" | "stale" | "very_stale" | null
   unresolved_attempt: GenerationOutcome | null
   in_progress: boolean
   schedule: "manual" | "unavailable" | "scheduled"
