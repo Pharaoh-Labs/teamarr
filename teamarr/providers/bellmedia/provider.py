@@ -20,6 +20,10 @@ from teamarr.providers.bellmedia.client import BellMediaClient
 logger = logging.getLogger(__name__)
 
 _WIDGET_LOGO_URL = "https://widgets.sports.bellmedia.ca/img/{league}/{team}.webp"
+_COUNTRY_FLAG_URL = (
+    "https://bellmedia-images.stats.bellmedia.ca/resize/images/sports/"
+    "flags/country-flags/{team}.webp?width=128&height=77"
+)
 
 # The CFL scoreboard currently marks playoff games with seasonTypeId 1, the
 # same value it uses for regular-season games. Their round titles are reliable
@@ -146,6 +150,12 @@ class BellMediaProvider(SportsProvider):
             payload = row.get("event") or {}
             if event_id is None or not payload or payload.get("noTimeSet"):
                 return None
+            if league == "iihf_juniors" and any(
+                str((payload.get(side) or {}).get("competitorId") or "") in {"", "-1"}
+                or ((payload.get(side) or {}).get("name") or "").strip().casefold() == "tbd"
+                for side in ("top", "bottom")
+            ):
+                return None
             start_time = datetime.fromisoformat(payload["dateGMT"].replace("Z", "+00:00"))
             if start_time.tzinfo is None:
                 start_time = start_time.replace(tzinfo=UTC)
@@ -183,6 +193,8 @@ class BellMediaProvider(SportsProvider):
         if team_id is not None and str(team_id) in teams:
             return teams[str(team_id)]
         name = " ".join(part for part in (data.get("location"), data.get("name")) if part).strip()
+        if league == "iihf_juniors" and data.get("location") == data.get("name"):
+            name = data.get("name") or ""
         if not name:
             return None
         return Team(
@@ -203,6 +215,8 @@ class BellMediaProvider(SportsProvider):
         seo_identifier = competitor.get("seoIdentifier")
         if not mapping or not seo_identifier:
             return None
+        if league == "iihf_juniors":
+            return _COUNTRY_FLAG_URL.format(team=seo_identifier)
         return _WIDGET_LOGO_URL.format(league=mapping.provider_league_id, team=seo_identifier)
 
     @staticmethod

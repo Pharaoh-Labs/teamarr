@@ -34,7 +34,7 @@ Request for league data
 | Provider | Priority | Leagues | Auth | Rate Limit |
 |----------|----------|---------|------|------------|
 | [ESPN](espn) | 0 | 98 | None (public API) | Generous (DNS is usually the bottleneck) |
-| [Bell Media](bellmedia) | 20 | 7 (CFL, CHL, OHL, WHL, QMJHL, AHL, PWHL) | None (public widget API) | None observed, cached |
+| [Bell Media](bellmedia) | 20 | 8 (CFL, CHL, OHL, WHL, QMJHL, AHL, PWHL, IIHF World Juniors) | None (public widget API) | None observed, cached |
 | [Squiggle](squiggle) | 30 | 1 (AFL) | None (free) | No hard limit — cache required |
 | [NASCAR](nascar) | 35 | 3 | None (public API) | None observed — season schedule cached 6h |
 | [MLB Stats](mlbstats) | 40 | 5 | None (public API) | None observed |
