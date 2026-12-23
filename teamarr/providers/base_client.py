@@ -141,13 +141,14 @@ class _Admission(Enum):
     SEND = auto()
     SKIP = auto()
     PROBE = auto()
+    SCOREBOARD_PROBE = auto()
 
 
 ESPN_FORBIDDEN_COOLDOWN_SECONDS = 60
 
 
 class _ForbiddenCooldown:
-    """One host's 403 deadline, shared by all ESPN clients in the process."""
+    """Host and competition scoreboard backoff shared by ESPN clients."""
 
     def __init__(self, host: str) -> None:
         self.host = host
@@ -157,6 +158,8 @@ class _ForbiddenCooldown:
         self._streak = 0
         self._delay = ESPN_FORBIDDEN_COOLDOWN_SECONDS
         self._recovered_at: float | None = None
+        # A missing key is healthy; None reserves the one recovery request.
+        self._scoreboards: dict[str, float | None] = {}
 
     def warn(self) -> bool:
         with self._lock:
@@ -164,22 +167,63 @@ class _ForbiddenCooldown:
                 self._recovered_at is not None and _monotonic() - self._recovered_at < 60
             )
 
-    def blocked(self) -> bool:
+    def scoreboard_paused(self) -> bool:
         with self._lock:
-            return self._probing or _monotonic() < self._until
+            now = _monotonic()
+            return any(until is None or now < until for until in self._scoreboards.values())
 
-    def admit(self) -> _Admission:
+    def _blocked(self, scoreboard: str | None) -> bool:
+        now = _monotonic()
+        until = self._scoreboards.get(scoreboard, 0.0) if scoreboard else 0.0
+        return self._probing or now < self._until or until is None or now < until
+
+    def blocked(self, scoreboard: str | None = None) -> bool:
         with self._lock:
-            if self._probing or _monotonic() < self._until:
+            return self._blocked(scoreboard)
+
+    def admit(self, scoreboard: str | None = None) -> _Admission:
+        with self._lock:
+            if self._blocked(scoreboard):
                 return _Admission.SKIP
+            scoreboard_probe = False
+            if scoreboard is not None and scoreboard in self._scoreboards:
+                scoreboard_probe = True
+                self._scoreboards[scoreboard] = None
             if self._until:
                 self._until = 0.0
                 self._probing = True
                 return _Admission.PROBE
+            if scoreboard_probe:
+                return _Admission.SCOREBOARD_PROBE
             return _Admission.SEND
 
-    def finish(self, admission: _Admission, status: int) -> None:
+    def _finish_scoreboard(self, path: str, admission: _Admission, status: int) -> bool:
+        """Update a scoreboard pause under the lock; report a repeat refusal."""
+        was_paused = path in self._scoreboards
+        checking = (
+            admission in (_Admission.PROBE, _Admission.SCOREBOARD_PROBE)
+            and was_paused
+            and self._scoreboards[path] is None
+        )
+        if status == 403:
+            if not was_paused or checking:
+                self._scoreboards[path] = _monotonic() + ESPN_FORBIDDEN_COOLDOWN_SECONDS
+                logger.warning(
+                    "[ESPN] Pausing scoreboard %s%s for %ds after HTTP 403",
+                    self.host,
+                    path,
+                    ESPN_FORBIDDEN_COOLDOWN_SECONDS,
+                )
+            return was_paused
+        if checking:
+            del self._scoreboards[path]
+        return False
+
+    def finish(self, admission: _Admission, status: int, scoreboard: str | None = None) -> None:
         with self._lock:
+            repeated_scoreboard_denial = scoreboard is not None and self._finish_scoreboard(
+                scoreboard, admission, status
+            )
             probe = admission is _Admission.PROBE
             if probe:
                 self._probing = False
@@ -192,6 +236,8 @@ class _ForbiddenCooldown:
             else:
                 if self._until or self._probing:
                     return  # outstanding workers cannot shorten or extend a pause
+                if repeated_scoreboard_denial:
+                    return  # overlapping refusals from one scoreboard aren't a host-wide burst
                 self._streak = self._streak + 1 if status == 403 else 0
                 if self._streak < 5:
                     return
@@ -297,16 +343,20 @@ class BaseHTTPClient:
         """
         label = label if label is not None else url
         rate_limit_retries = 0
-        host = urlsplit(url).hostname if self.PROVIDER == "espn" else None
-        gate = _espn_forbidden.get(host) if host else None
+        espn_url = urlsplit(url) if self.PROVIDER == "espn" else None
+        gate = _espn_forbidden.get(espn_url.hostname) if espn_url and espn_url.hostname else None
+        # Scoreboard query dates vary by caller; the competition is in the path.
+        scoreboard = (
+            espn_url.path if espn_url and gate and espn_url.path.endswith("/scoreboard") else None
+        )
 
         for attempt in range(self._retry_count + RATE_LIMIT_MAX_RETRIES):
             # Suppressed workers shouldn't wait on a provider-wide 429 either.
             # Check again after that wait; a 403 may have landed meanwhile.
             admission = _Admission.SKIP
-            if gate is None or not gate.blocked():
+            if gate is None or not gate.blocked(scoreboard):
                 self._cooldown.wait()
-                admission = gate.admit() if gate else _Admission.SEND
+                admission = gate.admit(scoreboard) if gate else _Admission.SEND
             if admission is _Admission.SKIP:
                 mark_espn_read_denied()
                 logger.debug("[ESPN] Suppressed request during 403 cooldown: %s", label)
@@ -319,7 +369,7 @@ class BaseHTTPClient:
                     status = response.status_code
                 finally:
                     if gate:
-                        gate.finish(admission, status)
+                        gate.finish(admission, status, scoreboard)
 
                 # Handle 429 rate limit separately with longer backoff
                 if response.status_code == 429:
@@ -377,7 +427,7 @@ class BaseHTTPClient:
                 if e.response.status_code < 500:
                     call_metrics.record_failure(self.PROVIDER, label, str(e.response.status_code))
                     return None
-                if admission is not _Admission.PROBE and attempt < self._retry_count - 1:
+                if admission is _Admission.SEND and attempt < self._retry_count - 1:
                     _sleep(self._calculate_delay(attempt))
                     continue
                 call_metrics.record_failure(self.PROVIDER, label, str(e.response.status_code))
@@ -389,7 +439,7 @@ class BaseHTTPClient:
                 logger.warning("[%s] Request failed for %s: %s", self.LOG_TAG, url, e)
                 # Don't reset client here - causes race conditions in parallel
                 # processing; the httpx pool handles stale connections itself
-                if admission is not _Admission.PROBE and attempt < self._retry_count - 1:
+                if admission is _Admission.SEND and attempt < self._retry_count - 1:
                     _sleep(self._calculate_delay(attempt))
                     continue
                 call_metrics.record_failure(self.PROVIDER, label, "connection")

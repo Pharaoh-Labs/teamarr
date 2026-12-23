@@ -30,3 +30,10 @@ def espn_recently_forbidden() -> bool:
     from teamarr.providers.base_client import _espn_forbidden
 
     return any(gate.warn() for gate in _espn_forbidden.values())
+
+
+def espn_scoreboards_paused() -> bool:
+    """Report a competition scoreboard cooldown or recovery request in flight."""
+    from teamarr.providers.base_client import _espn_forbidden
+
+    return any(gate.scoreboard_paused() for gate in _espn_forbidden.values())
