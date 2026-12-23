@@ -198,7 +198,11 @@ class _ForbiddenCooldown:
             return _Admission.SEND
 
     def _finish_scoreboard(self, path: str, admission: _Admission, status: int) -> bool:
-        """Update a scoreboard pause under the lock; report a repeat refusal."""
+        """Update a scoreboard pause under the lock; report if the host streak is left alone.
+
+        True for a refusal of an already-paused scoreboard or an inconclusive
+        recovery probe: neither is evidence for or against a host-wide burst.
+        """
         was_paused = path in self._scoreboards
         checking = (
             admission in (_Admission.PROBE, _Admission.SCOREBOARD_PROBE)
@@ -215,13 +219,23 @@ class _ForbiddenCooldown:
                     ESPN_FORBIDDEN_COOLDOWN_SECONDS,
                 )
             return was_paused
-        if checking:
+        if not checking:
+            return False
+        if 200 <= status < 300 or 400 <= status < 500 and status != 429:
+            # A definitive answer: recovered, or refused for a reason that is not
+            # a 403 (a 400 ends the pause; the next 403 starts a fresh one).
             del self._scoreboards[path]
+        else:
+            # Transport failure (status 0), 429 or 5xx says nothing about the
+            # refusal. Keep the pause quietly: clearing it would make the next
+            # read a full send whose 403 adds a host-wide strike.
+            self._scoreboards[path] = _monotonic() + ESPN_FORBIDDEN_COOLDOWN_SECONDS
+            return True
         return False
 
     def finish(self, admission: _Admission, status: int, scoreboard: str | None = None) -> None:
         with self._lock:
-            repeated_scoreboard_denial = scoreboard is not None and self._finish_scoreboard(
+            scoreboard_leave_streak = scoreboard is not None and self._finish_scoreboard(
                 scoreboard, admission, status
             )
             probe = admission is _Admission.PROBE
@@ -236,8 +250,8 @@ class _ForbiddenCooldown:
             else:
                 if self._until or self._probing:
                     return  # outstanding workers cannot shorten or extend a pause
-                if repeated_scoreboard_denial:
-                    return  # overlapping refusals from one scoreboard aren't a host-wide burst
+                if scoreboard_leave_streak:
+                    return  # overlapping refusals and inconclusive probes aren't a host-wide burst
                 self._streak = self._streak + 1 if status == 403 else 0
                 if self._streak < 5:
                     return

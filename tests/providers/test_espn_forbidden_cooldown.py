@@ -174,6 +174,35 @@ def test_inflight_scoreboard_denials_and_refused_probe_do_not_open_host_pause(mo
     assert not gate.warn()
 
 
+@pytest.mark.parametrize(
+    "reply", [httpx.ConnectError("offline"), httpx.Response(500), httpx.Response(429)]
+)
+def test_inconclusive_probe_keeps_scoreboard_pause_without_a_host_strike(monkeypatch, reply):
+    clock = 1000
+    monkeypatch.setattr(base_client, "_monotonic", lambda: clock)
+    monkeypatch.setattr(base_client, "_sleep", lambda _: None)
+    gate = base_client._espn_forbidden["site.api.espn.com"]
+    handler = Mock(side_effect=[httpx.Response(403), reply, httpx.Response(403)])
+    url = "https://site.api.espn.com/rugby/17567/scoreboard"
+    espn = ESPNClient()
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+        espn._client = http
+        assert espn._request_json(url) is None
+        assert gate._streak == 1
+        clock += base_client.ESPN_FORBIDDEN_COOLDOWN_SECONDS
+        assert espn._request_json(url) is None
+        # The inconclusive probe renewed the pause; nothing is sent until it lapses.
+        assert health_check()["espn_scoreboards_paused"]
+        clock += 1
+        assert espn._request_json(url) is None
+        assert handler.call_count == 2
+        clock += base_client.ESPN_FORBIDDEN_COOLDOWN_SECONDS
+        assert espn._request_json(url) is None
+    assert handler.call_count == 3
+    assert gate._streak == 1  # only the first 403 counted; the refused probe did not
+    assert not gate.warn()
+
+
 def test_bad_request_does_not_pause_scoreboard_and_ends_a_forbidden_pause(monkeypatch):
     clock = 1000
     monkeypatch.setattr(base_client, "_monotonic", lambda: clock)
