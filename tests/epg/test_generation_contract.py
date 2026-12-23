@@ -538,11 +538,12 @@ def test_cancellation_stops_at_the_checkpoint(isolated_db, monkeypatch, stop_at,
 
 
 def test_cancelled_run_populates_timing_fields_and_persists(isolated_db, monkeypatch):
-    """A cancelled run still gets completed_at/duration and a saved run row."""
+    """A cancelled run still saves duration and any phases already measured."""
     import teamarr.consumers.generation_status as status_mod
     from teamarr.database.stats import get_run
 
-    monkeypatch.setattr(status_mod, "is_cancellation_requested", lambda: True)
+    cancellation_checks = iter((False, True))
+    monkeypatch.setattr(status_mod, "is_cancellation_requested", lambda: next(cancellation_checks))
 
     result, _ = _run(isolated_db)
 
@@ -557,6 +558,8 @@ def test_cancelled_run_populates_timing_fields_and_persists(isolated_db, monkeyp
     assert saved is not None
     assert saved.status == "cancelled"
     assert saved.error_message == "Cancelled by user"
+    assert set(result.phase_timings) == {"m3u_refresh"}
+    assert saved.extra_metrics["phase_timings"] == result.phase_timings
 
 
 def test_failed_run_persists_the_error(isolated_db, monkeypatch):
@@ -579,6 +582,8 @@ def test_failed_run_persists_the_error(isolated_db, monkeypatch):
     assert saved is not None
     assert saved.status == "failed"
     assert saved.error_message == "team processing exploded"
+    assert set(result.phase_timings) == {"m3u_refresh"}
+    assert saved.extra_metrics["phase_timings"] == result.phase_timings
 
 
 # ---------------------------------------------------------------------------

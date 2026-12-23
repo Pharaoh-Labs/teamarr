@@ -48,8 +48,11 @@ A table of recent full-pipeline runs (matching, channels, and EPG). Five show by
 | **Failed** | Streams that could not be matched. Click to see each stream's failure reason, and use **Fix** to manually match it via the Event Matcher |
 | **Channels** | Active channels after the run |
 | **API Calls** | Sports-provider HTTP calls made during the run. The count itself is not a health signal — it varies with cache state and the leagues you follow. **Amber** means a provider rate-limited some calls (retried, usually recovered); **red** means calls failed outright. Hover for the per-endpoint breakdown and the failure and rate-limit detail |
-| **Duration** | How long the run took |
+| **Duration** | How long the run took. Open **Phase timings** for the time spent in each recorded step. If a finished run has no recorded times, the table shows **Timing unavailable**. |
 | **Size** | Size of the generated XMLTV file |
+
+If a run fails or stops early, the breakdown shows the steps recorded before it stopped.
+Media server refresh runs in the background. Its time is separate from the total generation time.
 
 ## Managed Channels
 

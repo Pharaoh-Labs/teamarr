@@ -154,7 +154,14 @@ def run_full_generation(
             stats_run=stats_run,
             current_generation=current_generation,
         )
-        StageRunner(_PhaseTimer(result.phase_timings).mark).run(context, _FULL_GENERATION_STAGES)
+        try:
+            StageRunner(_PhaseTimer(result.phase_timings).mark).run(
+                context, _FULL_GENERATION_STAGES
+            )
+        finally:
+            # Preserve completed phases even when a later phase fails or is canceled.
+            if result.phase_timings:
+                stats_run.extra_metrics["phase_timings"] = dict(result.phase_timings)
 
         logger.info("[GENERATION] Phase timings (s): %s", result.phase_timings)
         _finalize_stats_run(
