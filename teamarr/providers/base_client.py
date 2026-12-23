@@ -145,20 +145,25 @@ class _Admission(Enum):
 
 
 ESPN_FORBIDDEN_COOLDOWN_SECONDS = 60
-_NATIONS_CHAMPIONSHIP_SCOREBOARD = "/apis/site/v2/sports/rugby/17567/scoreboard"
 _ESPN_UNAVAILABLE_SCOREBOARD_COOLDOWN_SECONDS = 15 * 60
 
 
 def _espn_scoreboard_unavailable(path: str | None, response: httpx.Response) -> bool:
-    # ESPN still lists this competition, but its event feed rejects even
-    # date-less requests (#1377). Don't pause other scoreboards on a generic 400.
-    if path != _NATIONS_CHAMPIONSHIP_SCOREBOARD or response.status_code != 400:
+    # This upstream event-feed error can affect any competition (#1377).
+    # Other bad requests, including malformed dates, are not feed outages.
+    if path is None or response.status_code != 400:
         return False
     try:
         error = response.json()
     except ValueError:
         return False
     return isinstance(error, dict) and error.get("message") == "Failed to get events endpoint."
+
+
+@dataclass
+class _ScoreboardPause:
+    until: float | None  # None reserves the one recovery request.
+    delay: int
 
 
 class _ForbiddenCooldown:
@@ -172,8 +177,7 @@ class _ForbiddenCooldown:
         self._streak = 0
         self._delay = ESPN_FORBIDDEN_COOLDOWN_SECONDS
         self._recovered_at: float | None = None
-        # A missing key is healthy; None reserves the one recovery request.
-        self._scoreboards: dict[str, float | None] = {}
+        self._scoreboards: dict[str, _ScoreboardPause] = {}
 
     def warn(self) -> bool:
         with self._lock:
@@ -184,12 +188,18 @@ class _ForbiddenCooldown:
     def scoreboard_paused(self) -> bool:
         with self._lock:
             now = _monotonic()
-            return any(until is None or now < until for until in self._scoreboards.values())
+            return any(
+                pause.until is None or now < pause.until for pause in self._scoreboards.values()
+            )
 
     def _blocked(self, scoreboard: str | None) -> bool:
         now = _monotonic()
-        until = self._scoreboards.get(scoreboard, 0.0) if scoreboard else 0.0
-        return self._probing or now < self._until or until is None or now < until
+        pause = self._scoreboards.get(scoreboard) if scoreboard else None
+        return (
+            self._probing
+            or now < self._until
+            or (pause is not None and (pause.until is None or now < pause.until))
+        )
 
     def blocked(self, scoreboard: str | None = None) -> bool:
         with self._lock:
@@ -199,16 +209,15 @@ class _ForbiddenCooldown:
         with self._lock:
             if self._blocked(scoreboard):
                 return _Admission.SKIP
-            scoreboard_probe = False
             if scoreboard is not None and scoreboard in self._scoreboards:
-                scoreboard_probe = True
-                self._scoreboards[scoreboard] = None
+                # An already-paused scoreboard can only check its own recovery.
+                # Leave any pending host probe for an unpaused endpoint.
+                self._scoreboards[scoreboard].until = None
+                return _Admission.SCOREBOARD_PROBE
             if self._until:
                 self._until = 0.0
                 self._probing = True
                 return _Admission.PROBE
-            if scoreboard_probe:
-                return _Admission.SCOREBOARD_PROBE
             return _Admission.SEND
 
     def _finish_scoreboard(
@@ -216,23 +225,21 @@ class _ForbiddenCooldown:
     ) -> bool:
         """Update a scoreboard pause under the lock; report if the host streak is left alone.
 
-        True for a refusal of an already-paused scoreboard or an inconclusive
-        recovery probe: neither is evidence for or against a host-wide burst.
+        Feed-specific failures, repeat refusals and inconclusive scoreboard
+        probes are not evidence for or against a host-wide burst.
         """
-        was_paused = path in self._scoreboards
-        checking = (
-            admission in (_Admission.PROBE, _Admission.SCOREBOARD_PROBE)
-            and was_paused
-            and self._scoreboards[path] is None
-        )
+        pause = self._scoreboards.get(path)
+        checking = admission is _Admission.SCOREBOARD_PROBE
         if status == 403 or unavailable:
-            if not was_paused or checking:
-                delay = (
-                    _ESPN_UNAVAILABLE_SCOREBOARD_COOLDOWN_SECONDS
-                    if unavailable
-                    else ESPN_FORBIDDEN_COOLDOWN_SECONDS
-                )
-                self._scoreboards[path] = _monotonic() + delay
+            delay = (
+                _ESPN_UNAVAILABLE_SCOREBOARD_COOLDOWN_SECONDS
+                if unavailable
+                else ESPN_FORBIDDEN_COOLDOWN_SECONDS
+            )
+            if pause is None or checking or (pause.until is not None and delay > pause.delay):
+                if pause is not None:
+                    delay = max(delay, pause.delay)
+                self._scoreboards[path] = _ScoreboardPause(_monotonic() + delay, delay)
                 logger.warning(
                     "[ESPN] Pausing scoreboard %s%s for %ds after HTTP %d",
                     self.host,
@@ -240,8 +247,8 @@ class _ForbiddenCooldown:
                     delay,
                     status,
                 )
-            return status == 403 and was_paused
-        if not checking:
+            return unavailable or pause is not None
+        if not checking or pause is None:
             return False
         if 200 <= status < 300 or 400 <= status < 500 and status != 429:
             # A definitive answer: recovered, or refused for a reason that is not
@@ -251,7 +258,7 @@ class _ForbiddenCooldown:
             # Transport failure (status 0), 429 or 5xx says nothing about the
             # refusal. Keep the pause quietly: clearing it would make the next
             # read a full send whose 403 adds a host-wide strike.
-            self._scoreboards[path] = _monotonic() + ESPN_FORBIDDEN_COOLDOWN_SECONDS
+            pause.until = _monotonic() + pause.delay
             return True
         return False
 
