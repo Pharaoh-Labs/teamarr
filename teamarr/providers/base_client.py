@@ -145,6 +145,20 @@ class _Admission(Enum):
 
 
 ESPN_FORBIDDEN_COOLDOWN_SECONDS = 60
+_NATIONS_CHAMPIONSHIP_SCOREBOARD = "/apis/site/v2/sports/rugby/17567/scoreboard"
+_ESPN_UNAVAILABLE_SCOREBOARD_COOLDOWN_SECONDS = 15 * 60
+
+
+def _espn_scoreboard_unavailable(path: str | None, response: httpx.Response) -> bool:
+    # ESPN still lists this competition, but its event feed rejects even
+    # date-less requests (#1377). Don't pause other scoreboards on a generic 400.
+    if path != _NATIONS_CHAMPIONSHIP_SCOREBOARD or response.status_code != 400:
+        return False
+    try:
+        error = response.json()
+    except ValueError:
+        return False
+    return isinstance(error, dict) and error.get("message") == "Failed to get events endpoint."
 
 
 class _ForbiddenCooldown:
@@ -197,7 +211,9 @@ class _ForbiddenCooldown:
                 return _Admission.SCOREBOARD_PROBE
             return _Admission.SEND
 
-    def _finish_scoreboard(self, path: str, admission: _Admission, status: int) -> bool:
+    def _finish_scoreboard(
+        self, path: str, admission: _Admission, status: int, unavailable: bool
+    ) -> bool:
         """Update a scoreboard pause under the lock; report if the host streak is left alone.
 
         True for a refusal of an already-paused scoreboard or an inconclusive
@@ -209,16 +225,22 @@ class _ForbiddenCooldown:
             and was_paused
             and self._scoreboards[path] is None
         )
-        if status == 403:
+        if status == 403 or unavailable:
             if not was_paused or checking:
-                self._scoreboards[path] = _monotonic() + ESPN_FORBIDDEN_COOLDOWN_SECONDS
+                delay = (
+                    _ESPN_UNAVAILABLE_SCOREBOARD_COOLDOWN_SECONDS
+                    if unavailable
+                    else ESPN_FORBIDDEN_COOLDOWN_SECONDS
+                )
+                self._scoreboards[path] = _monotonic() + delay
                 logger.warning(
-                    "[ESPN] Pausing scoreboard %s%s for %ds after HTTP 403",
+                    "[ESPN] Pausing scoreboard %s%s for %ds after HTTP %d",
                     self.host,
                     path,
-                    ESPN_FORBIDDEN_COOLDOWN_SECONDS,
+                    delay,
+                    status,
                 )
-            return was_paused
+            return status == 403 and was_paused
         if not checking:
             return False
         if 200 <= status < 300 or 400 <= status < 500 and status != 429:
@@ -233,15 +255,22 @@ class _ForbiddenCooldown:
             return True
         return False
 
-    def finish(self, admission: _Admission, status: int, scoreboard: str | None = None) -> None:
+    def finish(
+        self,
+        admission: _Admission,
+        status: int,
+        scoreboard: str | None = None,
+        *,
+        scoreboard_unavailable: bool = False,
+    ) -> None:
         with self._lock:
             scoreboard_leave_streak = scoreboard is not None and self._finish_scoreboard(
-                scoreboard, admission, status
+                scoreboard, admission, status, scoreboard_unavailable
             )
             probe = admission is _Admission.PROBE
             if probe:
                 self._probing = False
-                if 200 <= status < 300:
+                if 200 <= status < 300 or scoreboard_unavailable:
                     self._delay = ESPN_FORBIDDEN_COOLDOWN_SECONDS
                     self._recovered_at = _monotonic()
                     return
@@ -373,17 +402,24 @@ class BaseHTTPClient:
                 admission = gate.admit(scoreboard) if gate else _Admission.SEND
             if admission is _Admission.SKIP:
                 mark_espn_read_denied()
-                logger.debug("[ESPN] Suppressed request during 403 cooldown: %s", label)
+                logger.debug("[ESPN] Suppressed request during cooldown: %s", label)
                 call_metrics.record_suppressed(self.PROVIDER, label)
                 return None
             try:
                 status = 0
+                scoreboard_unavailable = False
                 try:
                     response = self._get_client().get(url, params=params)
                     status = response.status_code
+                    scoreboard_unavailable = _espn_scoreboard_unavailable(scoreboard, response)
                 finally:
                     if gate:
-                        gate.finish(admission, status, scoreboard)
+                        gate.finish(
+                            admission,
+                            status,
+                            scoreboard,
+                            scoreboard_unavailable=scoreboard_unavailable,
+                        )
 
                 # Handle 429 rate limit separately with longer backoff
                 if response.status_code == 429:
@@ -429,7 +465,9 @@ class BaseHTTPClient:
                 return response.json()
 
             except httpx.HTTPStatusError as e:
-                if self.PROVIDER == "espn" and e.response.status_code == 403:
+                if self.PROVIDER == "espn" and (
+                    e.response.status_code == 403 or scoreboard_unavailable
+                ):
                     mark_espn_read_denied()
                 if missing_result is not None and e.response.status_code == 404:
                     logger.debug("[%s] HTTP 404 for %s (expected miss)", self.LOG_TAG, url)

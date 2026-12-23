@@ -19,7 +19,7 @@ export function HealthBanners({ health }: { health?: HealthResponse }) {
                 <p>
                   {espnForbidden
                     ? "ESPN repeatedly refused requests. Teamarr backs off the affected ESPN server. Some games or guide listings may be missing."
-                    : "ESPN refused a competition scoreboard. Teamarr pauses requests for the affected competition; its guide listings may be incomplete."}
+                    : "ESPN could not load a competition scoreboard. Teamarr pauses requests for the affected competition; its guide listings may be incomplete."}
                 </p>
               </div>
             </div>
