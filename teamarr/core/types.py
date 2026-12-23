@@ -97,7 +97,7 @@ class Team:
     record_summary: str | None = None
     # Provider's bare school/city ("Massachusetts", "Pittsburgh") — what event
     # titles and streams write when it is neither the full nor the short name
-    # (#912). Only ESPN supplies it; None elsewhere.
+    # (#912). This is a team identity, not necessarily an event's venue city.
     location: str | None = None
 
 

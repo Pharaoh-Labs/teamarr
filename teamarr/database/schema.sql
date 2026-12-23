@@ -1388,6 +1388,7 @@ INSERT OR REPLACE INTO leagues (league_code, provider, provider_league_id, provi
     ('olympics-womens-ice-hockey', 'espn', 'hockey/olympics-womens-ice-hockey', NULL, 'Women''s Ice Hockey - Olympics', 'hockey', '/olympics-2026.png', NULL, 1, 'Olympic W Hockey', 'olywh', 'team_vs_team', NULL, NULL, NULL, NULL, 1),
 
     -- Hockey - Bell Media (TSN public score widget)
+    ('iihf_juniors', 'bellmedia', 'iihf_juniors', NULL, 'IIHF World Junior Championship', 'hockey', NULL, NULL, 1, 'World Juniors', 'iihf_juniors', 'team_vs_team', NULL, NULL, NULL, NULL, 1),
     ('chl', 'bellmedia', 'chl', NULL, 'Canadian Hockey League', 'hockey', 'https://raw.githubusercontent.com/sethwv/game-thumbs/dev/assets/CHL.png', NULL, 1, 'CHL', 'chl', 'team_vs_team', NULL, NULL, NULL, NULL, 1),
     ('ohl', 'bellmedia', 'ohl', NULL, 'Ontario Hockey League', 'hockey', 'https://raw.githubusercontent.com/sethwv/game-thumbs/main/assets/OHL_LIGHTMODE.png', 'https://raw.githubusercontent.com/sethwv/game-thumbs/main/assets/OHL_DARKMODE.png', 1, 'OHL', 'ohl', 'team_vs_team', NULL, NULL, NULL, NULL, 1),
     ('whl', 'bellmedia', 'whl', NULL, 'Western Hockey League', 'hockey', 'https://media.chl.ca/wp-content/uploads/sites/6/2023/08/18153245/Western_Hockey_League.svg_-1.png', NULL, 1, 'WHL', 'whl', 'team_vs_team', NULL, NULL, NULL, NULL, 1),

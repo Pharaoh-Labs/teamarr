@@ -77,6 +77,7 @@ def test_schema_seeds_gohl_hockeytech_mapping(db_conn):
         ("qmjhl", "lhjmq"),
         ("ahl", "ahl"),
         ("pwhl", "pwhl"),
+        ("iihf_juniors", "iihf_juniors"),
     ),
 )
 def test_schema_seeds_bellmedia_hockey_mappings(db_conn, league_code, provider_league_id):

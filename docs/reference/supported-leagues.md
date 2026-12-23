@@ -26,7 +26,7 @@ Leagues have different levels of support:
 | Provider | Description |
 |----------|-------------|
 | **ESPN** | Primary provider for most US leagues and international soccer. Discovers ~228 soccer leagues dynamically. Covers international cricket (ODIs, T20Is, Tests) and franchise cricket (IPL, BBL, SA20, MLC, CPL), without an API key. |
-| **Bell Media** | CFL plus CHL, OHL, WHL, QMJHL, AHL, and PWHL via TSN's public sports widget API. |
+| **Bell Media** | CFL plus CHL, OHL, WHL, QMJHL, AHL, PWHL, and IIHF World Juniors via TSN's public sports widget API. |
 | **NASCAR** | NASCAR Cup, O'Reilly (Xfinity), and Truck series via the official cf.nascar.com schedule API. Full race-weekend sessions, no API key required. See [provider docs](providers/nascar). |
 | **MLB Stats API** | Minor League Baseball (MiLB) — Triple-A, Double-A, High-A, Single-A, Rookie |
 | **Squiggle** | AFL (Australian Football League). Free, no API key required. See [provider docs](providers/squiggle). |
@@ -84,6 +84,7 @@ NCAA Football aggregates ESPN's FBS, FCS, lower-division, and cross-division fix
 | NCAA Women's Ice Hockey | `ncaawh` | ESPN |
 | Men's Ice Hockey - Olympics | `olymh` | ESPN |
 | Women's Ice Hockey - Olympics | `olywh` | ESPN |
+| IIHF World Junior Championship | `iihf_juniors` | Bell Media |
 
 ### Canadian Major Junior (CHL)
 
