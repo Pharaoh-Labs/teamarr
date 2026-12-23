@@ -1,5 +1,6 @@
 """Bell Media provider normalization and routing tests."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
 
@@ -17,6 +18,7 @@ COMPETITORS = [
         "shortName": "BC",
         "seoIdentifier": "bc-lions",
         "primaryColor": "F15623",
+        "location": "BC",
     },
     {
         "competitorId": 112939,
@@ -108,6 +110,7 @@ def test_team_parsing_and_league_discovery():
     assert team.name == "BC Lions"
     assert team.abbreviation == "BC"
     assert team.color == "F15623"
+    assert team.location == "BC"
     assert provider.get_supported_leagues() == ["cfl"]
 
 
@@ -146,6 +149,7 @@ def test_event_only_hockey_team_uses_tsn_widget_logo_url():
 
     assert team is not None
     assert team.logo_url == "https://widgets.sports.bellmedia.ca/img/pwhl/toronto-sceptres.webp"
+    assert team.location == "Toronto"
 
 
 def test_cfl_team_parsing_uses_tsn_widget_logo_url():
@@ -256,6 +260,8 @@ def test_world_juniors_rounds_are_treated_equally():
 def test_world_juniors_event_fallback_does_not_duplicate_country_names():
     event = _provider([_world_juniors_event()]).get_event("3038869", "iihf_juniors")
     assert event.name == "Switzerland at Canada"
+    assert event.home_team.location == "Canada"
+    assert event.venue.city is None
 
 
 def test_world_juniors_league_seed_is_applied_to_existing_database(tmp_path):
@@ -355,6 +361,157 @@ def test_unsupported_league_returns_no_data():
 
     assert provider.get_events("nfl", date(2026, 8, 13)) == []
     assert provider.get_team("93775", "nfl") is None
+
+
+def _standing(team_id, **stats):
+    return {
+        "competitor": {"competitorId": team_id},
+        "_division": "East",
+        "stats": {key: {"value": str(value)} for key, value in stats.items()},
+    }
+
+
+def test_ohl_team_stats_include_overtime_losses_and_streak():
+    provider = _provider()
+    provider._client.get_standings = lambda league: [
+        _standing(
+            4,
+            gamesPlayed=34,
+            wins=9,
+            losses=19,
+            overtimeLosses=5,
+            shootoutLosses=1,
+            nonRegLosses=6,
+            homeRecord="5-9-1-1",
+            roadRecord="4-10-4-0",
+            streakWl="5L",
+        )
+    ]
+    stats = provider.get_team_stats("4", "ohl")
+
+    assert stats.record == "9-19-5-1"
+    assert (stats.wins, stats.losses, stats.ties) == (9, 25, 0)
+    assert (stats.home_record, stats.away_record) == ("5-9-1-1", "4-10-4-0")
+    assert (stats.streak, stats.streak_count, stats.division) == ("L5", -5, "East")
+    assert provider.get_team_stats("999", "ohl") is None
+
+
+def test_cfl_team_stats_include_ties_and_home_road_records():
+    provider = _provider()
+    provider._client.get_standings = lambda league: [
+        _standing(93775, gamesPlayed=18, wins=14, losses=4, ties=0, home="9-0-0", road="5-4-0")
+    ]
+    stats = provider.get_team_stats("93775", "cfl")
+    assert stats.record == "14-4-0"
+    assert (stats.home_record, stats.away_record) == ("9-0-0", "5-4-0")
+
+
+def test_incomplete_or_inconsistent_standings_do_not_invent_records():
+    provider = _provider()
+    provider._client.get_standings = lambda league: [
+        _standing(4, gamesPlayed=34, wins=9, losses=19)
+    ]
+    assert provider.get_team_stats("4", "ohl") is None
+    provider._client.get_standings = lambda league: [_standing(4, gamesPlayed=0, losses=0)]
+    assert provider.get_team_stats("4", "ohl") is None
+
+
+def test_standings_cache_is_league_and_season_scoped_and_rejects_stale_season(monkeypatch):
+    client = BellMediaClient()
+    season = [2026]
+    calls = []
+    monkeypatch.setattr(
+        client,
+        "get_mapping",
+        lambda league: SimpleNamespace(sport="hockey", provider_league_id=league),
+    )
+    monkeypatch.setattr(client, "get_calendar", lambda league: {"season": season[0]})
+
+    def request(mapping, path, params=None, *, label):
+        calls.append((mapping.provider_league_id, params["season"]))
+        return {
+            "season": 2026,
+            "divisionStandings": [{"name": "East", "competitorStandings": [_standing(4)]}],
+        }
+
+    monkeypatch.setattr(client, "_request_for_mapping", request)
+    assert client.get_standings("ohl")[0]["_division"] == "East"
+    assert client.get_standings("ohl") == client.get_standings("ohl")
+    assert len(calls) == 1
+    assert client.get_standings("whl")
+    season[0] = 2027
+    assert client.get_standings("ohl") == []
+    assert calls == [("ohl", 2026), ("whl", 2026), ("ohl", 2027)]
+    client.close()
+
+
+def test_standings_failures_are_not_cached(monkeypatch):
+    client = BellMediaClient()
+    monkeypatch.setattr(
+        client,
+        "get_mapping",
+        lambda league: SimpleNamespace(sport="hockey", provider_league_id=league),
+    )
+    monkeypatch.setattr(client, "get_calendar", lambda league: {"season": 2026})
+    responses = iter(
+        [
+            None,
+            {
+                "season": 2026,
+                "divisionStandings": [{"name": "East", "competitorStandings": [_standing(4)]}],
+            },
+        ]
+    )
+    monkeypatch.setattr(client, "_request_for_mapping", lambda *args, **kwargs: next(responses))
+    assert client.get_standings("ohl") == []
+    assert client.get_standings("ohl")
+    client.close()
+
+
+def test_empty_current_season_standings_are_cached(monkeypatch):
+    client = BellMediaClient()
+    calls = []
+    monkeypatch.setattr(
+        client,
+        "get_mapping",
+        lambda league: SimpleNamespace(sport="hockey", provider_league_id=league),
+    )
+    monkeypatch.setattr(client, "get_calendar", lambda league: {"season": 2027})
+
+    def request(*args, **kwargs):
+        calls.append(1)
+        return {"season": 2027, "divisionStandings": []}
+
+    monkeypatch.setattr(client, "_request_for_mapping", request)
+    assert client.get_standings("pwhl") == []
+    assert client.get_standings("pwhl") == []
+    assert len(calls) == 1
+    client.close()
+
+
+def test_parallel_standings_requests_share_one_fetch(monkeypatch):
+    client = BellMediaClient()
+    calls = []
+    monkeypatch.setattr(
+        client,
+        "get_mapping",
+        lambda league: SimpleNamespace(sport="hockey", provider_league_id=league),
+    )
+    monkeypatch.setattr(client, "get_calendar", lambda league: {"season": 2026})
+
+    def request(*args, **kwargs):
+        calls.append(1)
+        return {
+            "season": 2026,
+            "divisionStandings": [{"name": "East", "competitorStandings": [_standing(4)]}],
+        }
+
+    monkeypatch.setattr(client, "_request_for_mapping", request)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(client.get_standings, ["ohl"] * 20))
+    assert len(calls) == 1
+    assert all(rows[0]["_division"] == "East" for rows in results)
+    client.close()
 
 
 def test_client_preserves_bellmedia_endpoint_paths():

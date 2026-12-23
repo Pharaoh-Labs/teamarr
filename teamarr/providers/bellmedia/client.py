@@ -5,6 +5,7 @@ public scores widget, so callers must remain conservative and cache responses.
 """
 
 import logging
+import threading
 from datetime import date
 
 from teamarr.core.interfaces import LeagueMapping, LeagueMappingSource
@@ -19,6 +20,8 @@ _TTL_TEAMS = 24 * 60 * 60
 _TTL_CALENDAR = 24 * 60 * 60
 _TTL_SCHEDULE = 30 * 60
 _TTL_EVENT = 30 * 60
+_TTL_STANDINGS = 30 * 60
+_TTL_EMPTY_STANDINGS = 5 * 60
 
 
 class BellMediaClient(BaseHTTPClient):
@@ -37,6 +40,7 @@ class BellMediaClient(BaseHTTPClient):
         self._league_mapping_source = league_mapping_source
         self._base_url = BELLMEDIA_BASE_URL
         self._cache = TTLCache()
+        self._standings_lock = threading.Lock()
 
     def supports_league(self, league: str) -> bool:
         return bool(
@@ -98,6 +102,40 @@ class BellMediaClient(BaseHTTPClient):
         if calendar:
             self._cache.set(cache_key, calendar, _TTL_CALENDAR)
         return calendar
+
+    def get_standings(self, league: str) -> list[dict]:
+        """Read current-season division standings once per league and cache window."""
+        mapping = self.get_mapping(league)
+        if not mapping:
+            return []
+        with self._standings_lock:
+            season = self.get_calendar(league).get("season")
+            if season is None:
+                return []
+            cache_key = make_cache_key(self.PROVIDER, "standings", league, str(season))
+            cached = self._cache.get(cache_key)
+            if cached is not None:
+                return cached
+            data = self._request_for_mapping(
+                mapping,
+                "standings/{sport}/{league}/division",
+                {"season": season},
+                label="standings",
+            )
+            if not isinstance(data, dict) or str(data.get("season")) != str(season):
+                return []
+            groups = data.get("divisionStandings")
+            if not isinstance(groups, list):
+                return []
+            rows = [
+                {**row, "_division": group.get("name")}
+                for group in groups
+                if isinstance(group, dict)
+                for row in (group.get("competitorStandings") or [])
+                if isinstance(row, dict)
+            ]
+            self._cache.set(cache_key, rows, _TTL_STANDINGS if rows else _TTL_EMPTY_STANDINGS)
+            return rows
 
     def get_schedule_group(
         self, league: str, grouping: int | str, season: int | None

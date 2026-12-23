@@ -1,6 +1,7 @@
 """Normalize Bell Media's TSN widget API into Teamarr sports types."""
 
 import logging
+import re
 from datetime import UTC, date, datetime, timedelta
 
 from teamarr.core import (
@@ -97,7 +98,66 @@ class BellMediaProvider(SportsProvider):
         return self._parse_event(row, league, self._teams_by_id(league)) if row else None
 
     def get_team_stats(self, team_id: str, league: str) -> TeamStats | None:
+        if not team_id or not self.supports_league(league):
+            return None
+        for row in self._client.get_standings(league):
+            if str((row.get("competitor") or {}).get("competitorId")) == str(team_id):
+                return self._parse_team_stats(row)
         return None
+
+    @staticmethod
+    def _parse_team_stats(row: dict) -> TeamStats | None:
+        stats = row.get("stats") or {}
+
+        def value(key: str) -> str | None:
+            item = stats.get(key)
+            raw = item.get("value") if isinstance(item, dict) else None
+            return str(raw).strip() if raw is not None and str(raw).strip() else None
+
+        def number(key: str) -> int | None:
+            raw = value(key)
+            return int(raw) if raw and raw.isdigit() else None
+
+        wins, losses = number("wins"), number("losses")
+        if wins is None or losses is None:
+            return None
+        ties_value = number("ties")
+        ties = ties_value or 0
+        overtime, shootout = number("overtimeLosses"), number("shootoutLosses")
+        non_regulation = number("nonRegLosses")
+        if overtime is not None and shootout is not None:
+            extra_losses = overtime + shootout
+        else:
+            extra_losses = non_regulation if non_regulation is not None else (overtime or 0)
+        total_losses = losses + extra_losses
+        games = number("gamesPlayed")
+        if games is not None and wins + total_losses + ties != games:
+            return None
+        record_parts = [wins, losses]
+        if overtime is not None and shootout is not None:
+            record_parts.extend((overtime, shootout))
+        elif non_regulation is not None:
+            record_parts.append(non_regulation)
+        elif overtime is not None:
+            record_parts.append(overtime)
+        elif ties_value is not None:
+            record_parts.append(ties)
+        streak_match = re.fullmatch(r"(\d+)\s*([WL])", value("streakWl") or "", re.IGNORECASE)
+        streak_count = int(streak_match.group(1)) if streak_match else 0
+        if streak_match and streak_match.group(2).upper() == "L":
+            streak_count = -streak_count
+        streak = f"{'W' if streak_count > 0 else 'L'}{abs(streak_count)}" if streak_count else None
+        return TeamStats(
+            record="-".join(map(str, record_parts)),
+            wins=wins,
+            losses=total_losses,
+            ties=ties,
+            home_record=value("homeRecord") or value("home"),
+            away_record=value("roadRecord") or value("road"),
+            streak=streak,
+            streak_count=streak_count,
+            division=row.get("_division") or None,
+        )
 
     def get_league_teams(self, league: str) -> list[Team]:
         if not self.supports_league(league):
@@ -142,6 +202,7 @@ class BellMediaProvider(SportsProvider):
             sport=self._sport(league),
             logo_url=self._logo_url(competitor, league),
             color=competitor.get("primaryColor") or None,
+            location=competitor.get("location") or None,
         )
 
     def _parse_event(self, row: dict, league: str, teams: dict[str, Team]) -> Event | None:
@@ -207,6 +268,7 @@ class BellMediaProvider(SportsProvider):
             sport=self._sport(league),
             logo_url=self._logo_url(data, league),
             color=data.get("primaryColor") or None,
+            location=data.get("location") or None,
         )
 
     def _logo_url(self, competitor: dict, league: str) -> str | None:
