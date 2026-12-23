@@ -31,6 +31,7 @@ from teamarr.consumers.stream_match_cache import StreamMatchCache
 from teamarr.database.groups import EventEPGGroup
 from teamarr.database.settings import get_feed_separation_settings
 from teamarr.utilities.logging import carry_log_context
+from teamarr.utilities.source_timing import carry_source_timing
 from teamarr.utilities.sports import template_duration_override
 from teamarr.utilities.tz import get_user_timezone, now_user, to_utc
 
@@ -1194,13 +1195,13 @@ class StreamMatching:
         refreshed_by_key = {}
         if unique_events:
             workers = min(10, len(unique_events))
+            refresh_event = carry_log_context(
+                carry_source_timing(self._service.refresh_event_status)
+            )
             with ThreadPoolExecutor(max_workers=workers) as executor:
                 for key, refreshed in zip(
                     unique_events.keys(),
-                    executor.map(
-                        carry_log_context(self._service.refresh_event_status),
-                        unique_events.values(),
-                    ),
+                    executor.map(refresh_event, unique_events.values()),
                     strict=True,
                 ):
                     old = unique_events[key]

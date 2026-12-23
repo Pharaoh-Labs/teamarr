@@ -68,6 +68,24 @@ to the completed generation's run history without extending generation duration.
 
 Progress is **monotonic** — the percentage never decreases (prevents UI glitches). Cancellation is supported via a flag checked at phase boundaries.
 
+## Per-source generation measurements
+
+`GET /api/v1/stats/runs?run_type=full_epg` returns source measurements in `extra_metrics.groups`.
+Each entry describes one source in that run. Unmeasured fields in older runs are absent.
+
+| Field | Meaning |
+| --- | --- |
+| `elapsed_seconds` | Total time to process the source, including fetch, match, channel updates, and guide output. |
+| `provider_wait_seconds` | Time when at least one sports-provider request was active for this source. It includes retries and cooldowns. Parallel requests count once. |
+| `fetched`, `after_filter` | Stream counts before and after filters. |
+| `matched`, `unmatched` | Distinct stream counts from matching. A stream can match several events. |
+| `cached` | Match cache hits, including cached failures. |
+
+Shared data is charged to the source that fetches it. Sources that reuse the data add no provider wait for it.
+Playlist and guide reads from Dispatcharr are part of source elapsed time. They are separate from sports-provider wait.
+For a baseline, save measurements from several normal runs before changing the matcher.
+Compare sources by ID across runs with similar stream counts and cache hit counts.
+
 ## Dependencies
 
 `dependencies.py` provides FastAPI dependency injection:

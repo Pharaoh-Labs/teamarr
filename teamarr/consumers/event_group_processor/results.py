@@ -54,6 +54,8 @@ class ProcessingResult:
     # Per-phase wall time (fetch/filter/match/channels/xmltv) so a slow
     # source can be diagnosed from the parent run's stats.
     phase_timings: dict[str, float] = field(default_factory=dict)
+    elapsed_seconds: float | None = None
+    provider_wait_seconds: float | None = None
 
     # Errors
     errors: list[str] = field(default_factory=list)
@@ -69,12 +71,15 @@ class ProcessingResult:
             "id": self.group_id,
             "name": self.group_name,
             "fetched": self.streams_fetched,
+            "after_filter": self.streams_after_filter,
             "matched": self.streams_matched,
             "unmatched": self.streams_unmatched,
             "cached": self.streams_cached,
             "channels_created": self.channels_created,
             "programmes": self.programmes_generated,
             "phase_timings": self.phase_timings,
+            "elapsed_seconds": self.elapsed_seconds,
+            "provider_wait_seconds": self.provider_wait_seconds,
             "error": "; ".join(self.errors) if self.errors else None,
         }
 

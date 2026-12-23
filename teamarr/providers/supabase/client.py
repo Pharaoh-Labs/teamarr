@@ -31,6 +31,7 @@ from teamarr.core.interfaces import LeagueMappingSource
 from teamarr.providers.base_client import BaseHTTPClient
 from teamarr.utilities import call_metrics
 from teamarr.utilities.cache import TTLCache, make_cache_key
+from teamarr.utilities.source_timing import measure_provider_request
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +96,7 @@ class SupabaseLeagueClient(BaseHTTPClient):
         self._league_mapping_source = league_mapping_source
         self._cache = TTLCache()
 
+    @measure_provider_request()
     def _get(self, url: str, **kwargs) -> httpx.Response | None:
         for attempt in range(self._retry_count):
             try:
