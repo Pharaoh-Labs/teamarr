@@ -185,16 +185,15 @@ class _ForbiddenCooldown:
         with self._lock:
             if self._blocked(scoreboard):
                 return _Admission.SKIP
-            scoreboard_probe = False
             if scoreboard is not None and scoreboard in self._scoreboards:
-                scoreboard_probe = True
+                # An already-paused scoreboard can only check its own recovery.
+                # Leave any pending host probe for an unpaused endpoint.
                 self._scoreboards[scoreboard] = None
+                return _Admission.SCOREBOARD_PROBE
             if self._until:
                 self._until = 0.0
                 self._probing = True
                 return _Admission.PROBE
-            if scoreboard_probe:
-                return _Admission.SCOREBOARD_PROBE
             return _Admission.SEND
 
     def _finish_scoreboard(self, path: str, admission: _Admission, status: int) -> bool:
@@ -204,11 +203,7 @@ class _ForbiddenCooldown:
         recovery probe: neither is evidence for or against a host-wide burst.
         """
         was_paused = path in self._scoreboards
-        checking = (
-            admission in (_Admission.PROBE, _Admission.SCOREBOARD_PROBE)
-            and was_paused
-            and self._scoreboards[path] is None
-        )
+        checking = admission is _Admission.SCOREBOARD_PROBE
         if status == 403:
             if not was_paused or checking:
                 self._scoreboards[path] = _monotonic() + ESPN_FORBIDDEN_COOLDOWN_SECONDS

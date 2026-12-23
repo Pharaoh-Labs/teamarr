@@ -154,6 +154,27 @@ def test_host_pause_still_opens_for_refusals_at_distinct_scoreboards():
     assert health_check()["espn_recent_403"]
 
 
+def test_paused_scoreboard_cannot_extend_host_pause(monkeypatch):
+    clock = 1000
+    monkeypatch.setattr(base_client, "_monotonic", lambda: clock)
+    gate = base_client._espn_forbidden["site.api.espn.com"]
+    path = "/apis/site/v2/sports/rugby/17567/scoreboard"
+    gate.finish(gate.admit(path), 403, path)
+    for _ in range(4):
+        gate.finish(gate.admit(), 403)
+    assert gate.blocked()
+
+    clock += base_client.ESPN_FORBIDDEN_COOLDOWN_SECONDS
+    probe = gate.admit(path)
+    assert probe is base_client._Admission.SCOREBOARD_PROBE
+    gate.finish(probe, 403, path)
+    host_probe = gate.admit()
+    assert host_probe is base_client._Admission.PROBE
+    gate.finish(host_probe, 200)
+    assert gate.admit() is base_client._Admission.SEND
+    assert gate.blocked(path)
+
+
 def test_inflight_scoreboard_denials_and_refused_probe_do_not_open_host_pause(monkeypatch):
     clock = 1000
     monkeypatch.setattr(base_client, "_monotonic", lambda: clock)
