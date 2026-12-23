@@ -240,3 +240,70 @@ def test_bad_request_does_not_pause_scoreboard_and_ends_a_forbidden_pause(monkey
         assert espn._request_json(url) is None
         assert not health_check()["espn_scoreboards_paused"]
     assert handler.call_count == 3
+
+
+@pytest.mark.parametrize("league_path", ["rugby/17567", "basketball/another-league"])
+def test_event_feed_failure_pauses_only_that_scoreboard(monkeypatch, league_path):
+    clock = 1000
+    monkeypatch.setattr(base_client, "_monotonic", lambda: clock)
+    url = f"https://site.api.espn.com/apis/site/v2/sports/{league_path}/scoreboard"
+    other = "https://site.api.espn.com/apis/site/v2/sports/rugby/180659/scoreboard"
+    attempts = []
+    call_metrics.reset()
+
+    def handler(request):
+        path = request.url.path
+        attempts.append(path)
+        if attempts.count(path) <= 2:
+            message = (
+                "Failed to get events endpoint." if str(request.url).startswith(url) else "Bad date"
+            )
+            return httpx.Response(400, json={"code": 400, "message": message})
+        return httpx.Response(200, json={"events": []})
+
+    a, b = ESPNClient(), ESPNClient()
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+        a._client = b._client = http
+        with provider_health.watch_espn_denials() as incomplete:
+            assert a._request_json(url, {"dates": "20260704"}) is None
+            assert incomplete.is_set()
+        assert health_check()["espn_scoreboards_paused"]
+        assert not health_check()["espn_recent_403"]
+        for _ in range(100):
+            assert b._request_json(url, {"dates": "20261223"}) is None
+        assert len(attempts) == 1
+        assert b._request_json(other) is None
+        assert b._request_json(other) is None
+        assert b._request_json(other) == {"events": []}
+        clock += 14 * 60
+        assert b._request_json(url) is None
+        assert len(attempts) == 4
+        clock += 60
+        assert b._request_json(url) is None
+        assert len(attempts) == 5
+        assert a._request_json(url) is None
+        assert len(attempts) == 5
+        clock += 15 * 60
+        assert a._request_json(url) == {"events": []}
+        assert not health_check()["espn_scoreboards_paused"]
+        assert not health_check()["espn_recent_403"]
+    assert call_metrics.failures_snapshot() == {"espn:scoreboard:400": 4}
+    assert call_metrics.suppressed_snapshot() == {"espn:scoreboard": 102}
+
+
+@pytest.mark.parametrize("status", [0, 403, 429, 500])
+def test_feed_pause_keeps_its_interval_after_unsuccessful_probe(monkeypatch, status):
+    clock = 1000
+    monkeypatch.setattr(base_client, "_monotonic", lambda: clock)
+    gate = base_client._espn_forbidden["site.api.espn.com"]
+    path = "/apis/site/v2/sports/rugby/17567/scoreboard"
+    gate.finish(gate.admit(path), 400, path, scoreboard_unavailable=True)
+    clock += 15 * 60
+    probe = gate.admit(path)
+    assert probe is base_client._Admission.SCOREBOARD_PROBE
+    gate.finish(probe, status, path)
+    clock += 15 * 60 - 1
+    assert gate.admit(path) is base_client._Admission.SKIP
+    clock += 1
+    assert gate.admit(path) is base_client._Admission.SCOREBOARD_PROBE
+    assert not gate.warn()
