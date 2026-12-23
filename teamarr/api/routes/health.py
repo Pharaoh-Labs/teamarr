@@ -5,7 +5,7 @@ from fastapi import APIRouter
 from teamarr.api.startup_state import get_startup_state
 from teamarr.config import VERSION, get_source_url
 from teamarr.config.runtime import runtime_flags
-from teamarr.utilities.provider_health import espn_recently_forbidden
+from teamarr.utilities.provider_health import espn_recently_forbidden, espn_scoreboards_paused
 
 router = APIRouter()
 
@@ -24,4 +24,5 @@ def health_check() -> dict:
         # #554: SCHEDULER=off / DRY_RUN=true — read by the UI banner
         "runtime": runtime_flags(),
         "espn_recent_403": espn_recently_forbidden(),
+        "espn_scoreboards_paused": espn_scoreboards_paused(),
     }

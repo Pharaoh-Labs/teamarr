@@ -95,6 +95,7 @@ export interface HealthResponse {
   source_url: string
   runtime?: { scheduler_enabled: boolean; dry_run: boolean }
   espn_recent_403?: boolean
+  espn_scoreboards_paused?: boolean
 }
 
 export async function checkHealth(): Promise<HealthResponse> {
