@@ -131,6 +131,7 @@ class XmltvRenderer:
             )
 
         keywords_by_league = {}
+        ignored_by_keyword: set[int] = set()
         for match in matched_streams:
             event = match.get("event")
             if not event:
@@ -207,7 +208,7 @@ class XmltvRenderer:
                         conn, event_league, exception_keywords
                     )
                 keywords = keywords_by_league[event_league]
-                keyword_label, _ = check_exception_keyword(
+                keyword_label, keyword_behavior = check_exception_keyword(
                     stream_name,
                     keywords,
                     event_identity_text(event),
@@ -217,8 +218,20 @@ class XmltvRenderer:
                     m3u_group_name=stream.get("m3u_group_name"),
                     event_group_id=group.id,
                 )
+                if keyword_behavior == "ignore":
+                    # The creator skips this stream, so no channel carries the
+                    # keyword's tvg-id. Rendering it wrote a <channel> and a
+                    # full set of programmes for a channel that does not
+                    # exist (#1350).
+                    ignored_by_keyword.add(id(match))
+                    continue
                 if keyword_label:
                     match["_exception_keyword"] = keyword_label
+
+        if ignored_by_keyword:
+            matched_streams = [m for m in matched_streams if id(m) not in ignored_by_keyword]
+            if not matched_streams:
+                return "", 0, 0, 0, 0
 
         # Load sport durations and lookback from settings
         from teamarr.database.settings import get_dispatcharr_settings
