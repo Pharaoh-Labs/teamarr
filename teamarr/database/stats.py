@@ -1089,7 +1089,7 @@ def get_generation_outcomes(conn: Connection) -> tuple[dict | None, dict | None]
         WITH latest AS (
             SELECT id, status, started_at, completed_at, duration_ms
             FROM processing_runs
-            WHERE run_type = 'full_epg' AND status <> 'running'
+            WHERE run_type = 'full_epg' AND status IN ('completed', 'failed', 'cancelled')
             ORDER BY id DESC LIMIT 1
         ),
         previous_success AS (

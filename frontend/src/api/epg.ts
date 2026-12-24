@@ -40,7 +40,7 @@ export interface StatsResponse {
 }
 
 interface GenerationOutcome {
-  status: "completed" | "failed" | "partial" | "cancelled"
+  status: "completed" | "failed" | "cancelled"
   finished_at: string | null
   duration_ms: number | null
 }

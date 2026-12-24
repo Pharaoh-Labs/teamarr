@@ -18,8 +18,8 @@ A read-only strip across the top shows system health at a glance:
 |------|-------|
 | **Dispatcharr** | Connection state — Connected (green), Disconnected (amber), Error (red, hover for the message), or Not configured |
 | **Last successful generation** | When the last successful run finished, how long ago that was, and how long it took. If scheduling is off, the icon turns amber one day after the run and red after three days. Shows **None recorded** if the retained history has no successful run. |
-| **Last attempt** | The outcome and time of a failed, partial, or canceled run, and how long ago it happened. This appears if the attempt is newer than the last success. |
-| **Next scheduled run** | The next run time in your display time zone. Shows **Manual only** if you turn off scheduling. Shows **Schedule unavailable** if scheduling is on but the scheduler cannot give a next run time. |
+| **Last attempt** | The outcome and time of a failed or canceled run, and how long ago it happened. This appears if the attempt is newer than the last success or no success is recorded. |
+| **Next scheduled run** | The next run time in your display time zone. Shows **Manual only** if scheduling is off in settings or through `SCHEDULER=off`. Shows **Schedule unavailable** if scheduling is on but the scheduler cannot give a next run time. |
 | **Managed channels** | Active Teamarr channel count recorded by the last generation run |
 | **Matched** | Overall stream match rate, color-coded (only shown when match data exists) |
 | **Media servers** | Appears only when a configured Emby, Jellyfin, Channels DVR, or Plex server has failed its post-generation refresh on three or more consecutive runs. Hover for the server, failure count, and last error. A single miss stays quiet — this catches a server that has quietly stopped refreshing (a moved host, an expired key) |
@@ -45,7 +45,7 @@ A table of recent full-pipeline runs (matching, channels, and EPG). Five show by
 
 | Column | Description |
 |--------|-------------|
-| **Status** | Completed, partial, failed, cancelled, or running (spinner) |
+| **Status** | Completed, failed, canceled, or running (spinner) |
 | **Time** | When the run started |
 | **Processed** | What was processed in the run |
 | **Programmes** | Total programmes generated. Hover for the Events / Pregame / Postgame / Idle breakdown |

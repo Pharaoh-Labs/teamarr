@@ -3,6 +3,7 @@
 from datetime import datetime
 from sqlite3 import Connection
 
+from teamarr.config.runtime import scheduler_enabled
 from teamarr.consumers.generation_status import is_in_progress
 from teamarr.consumers.scheduler import (
     get_scheduler_status,
@@ -51,7 +52,7 @@ def get_generation_health(conn: Connection) -> dict:
         "next_run_at": None,
         "overdue": False,
     }
-    if not get_scheduler_settings(conn).enabled:
+    if not scheduler_enabled() or not get_scheduler_settings(conn).enabled:
         if success and success["finished_at"]:
             health["last_success_freshness"] = _freshness(success["finished_at"], scheduler_now())
         return health

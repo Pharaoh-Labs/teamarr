@@ -121,6 +121,28 @@ def test_a_failed_first_run_still_counts_missed_slots(db_conn, monkeypatch):
     assert health["overdue"] is True
 
 
+def test_runtime_scheduler_off_overrides_enabled_schedule(db_conn, monkeypatch):
+    now = datetime(2026, 12, 13, 14, 1, tzinfo=UTC)
+    monkeypatch.setattr(generation_health, "scheduler_now", lambda: now)
+    monkeypatch.setattr(generation_health, "get_scheduler_status", lambda: {"running": False})
+    update_scheduler_settings(db_conn, enabled=True)
+    _record_run(db_conn, "completed", now - timedelta(days=2))
+    _record_run(db_conn, "cancelled", now - timedelta(hours=5))
+
+    monkeypatch.setenv("SCHEDULER", "on")
+    health = generation_health.get_generation_health(db_conn)
+    assert health["schedule"] == "unavailable"
+    assert health["overdue"] is True
+
+    monkeypatch.setenv("SCHEDULER", "off")
+    health = generation_health.get_generation_health(db_conn)
+    assert health["schedule"] == "manual"
+    assert health["next_run_at"] is None
+    assert health["overdue"] is False
+    assert health["last_success_freshness"] == "stale"
+    assert health["unresolved_attempt"]["status"] == "cancelled"
+
+
 def test_invalid_schedule_keeps_the_outcomes_readable(db_conn, monkeypatch):
     now = datetime(2026, 12, 13, 14, 1, tzinfo=UTC)
     _scheduled(monkeypatch, now, cron="every hour")
