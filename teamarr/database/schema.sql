@@ -479,6 +479,9 @@ CREATE TABLE IF NOT EXISTS settings (
     -- 1 = exception keywords apply to managed team channels (#1289): Ignore
     -- drops the stream, Separate routes it to the team's keyword channel
     managed_team_channel_exception_keywords BOOLEAN DEFAULT 0,
+    -- 1 = a game of a team that has a managed team channel gets no event
+    -- channel (#1353); the game is on the team channel only
+    managed_team_channel_replaces_event_channel BOOLEAN DEFAULT 0,
     cleanup_unused_logos BOOLEAN DEFAULT 0,   -- Call Dispatcharr's cleanup API after generation
     -- 1 = a generation run and a group preview refresh the Dispatcharr M3U account first
     -- (the behaviour up to v2.23.1); 0 = neither does (#1120)

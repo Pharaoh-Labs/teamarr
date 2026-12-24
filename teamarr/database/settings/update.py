@@ -82,6 +82,7 @@ def update_dispatcharr_settings(
     managed_team_channel_group_id: int | None | object = _NOT_PROVIDED,
     managed_team_channel_league_groups: bool | None = None,
     managed_team_channel_exception_keywords: bool | None = None,
+    managed_team_channel_replaces_event_channel: bool | None = None,
     cleanup_unused_logos: bool | None = None,
     refresh_m3u_before_generation: bool | None = None,
 ) -> bool:
@@ -103,6 +104,7 @@ def update_dispatcharr_settings(
         epg_id=epg_id,
         managed_team_channel_league_groups=managed_team_channel_league_groups,
         managed_team_channel_exception_keywords=managed_team_channel_exception_keywords,
+        managed_team_channel_replaces_event_channel=managed_team_channel_replaces_event_channel,
         cleanup_unused_logos=cleanup_unused_logos,
         refresh_m3u_before_generation=refresh_m3u_before_generation,
     ) | _skip_missing(

@@ -45,6 +45,10 @@ class DispatcharrSettings:
     # default: on, an Ignore keyword's stream is not attached and a Separate
     # keyword's stream goes to that team's keyword channel.
     managed_team_channel_exception_keywords: bool = False
+    # No event channel for a game one of whose teams has a managed team
+    # channel (#1353). Off by default: the event channel is where the other
+    # team's viewers and the game's keyword channels are.
+    managed_team_channel_replaces_event_channel: bool = False
     # When True, call Dispatcharr's /api/channels/logos/cleanup/ after generation
     # This removes ALL unused logos in Dispatcharr, not just ones Teamarr uploaded
     cleanup_unused_logos: bool = False

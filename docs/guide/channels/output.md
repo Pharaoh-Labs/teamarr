@@ -60,6 +60,8 @@ Persistent team channels have their own **channel group** and **channel profiles
 
 **Exception keywords** decides whether the Exception Keywords list applies to team channels. It is off by default. See [Exception keywords on team channels](../epg/teams.md#exception-keywords-on-team-channels).
 
+**Event channels for these teams' games** decides whether a game of a managed team also gets an event channel. *Create as usual* is the default; *Do not create* keeps the game on the team channel only. See [No event channel for a managed team's games](../epg/teams.md#no-event-channel-for-a-managed-teams-games).
+
 ## Per-League Channel Config
 
 Override channel profiles, channel groups, group modes, the [matchup order](../settings/general.md#matchup-order), and the [create timing](lifecycle.md#per-league-create-timing) on a per-league basis. The **Subscribed only** toggle is on by default, so the table opens with just your subscribed leagues (turn it off to see all; the search field filters within whatever's visible). Click a league row to expand its configuration.

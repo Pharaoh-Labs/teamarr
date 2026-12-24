@@ -868,6 +868,12 @@ class EventGroupProcessor(
             _mark("enrich")
             if self._matched_stream_callback:
                 self._matched_stream_callback(group.id, matched_streams)
+            # After the team channels have taken their matches, never before (#1353).
+            before_managed = len(matched_streams)
+            matched_streams, managed_team_event_ids = self._filter_managed_team_games(
+                matched_streams, conn
+            )
+            filtered_team_count += before_managed - len(matched_streams)
             result.filtered_team = filtered_team_count
 
             # Build set of event IDs that passed the filter (segment-aware)
@@ -876,7 +882,7 @@ class EventGroupProcessor(
             # Cleanup existing channels that no longer pass team filter
             # (handles both include and exclude modes, global and per-group)
             cleanup_count = self._cleanup_team_filtered_channels(
-                group, conn, all_matched_events, passed_event_ids
+                group, conn, all_matched_events, passed_event_ids, managed_team_event_ids
             )
             if cleanup_count > 0:
                 result.channels_deleted = cleanup_count

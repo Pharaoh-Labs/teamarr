@@ -89,6 +89,9 @@ def update_dispatcharr_settings(update: DispatcharrSettingsUpdate):
             managed_team_channel_exception_keywords=(
                 update.managed_team_channel_exception_keywords
             ),
+            managed_team_channel_replaces_event_channel=(
+                update.managed_team_channel_replaces_event_channel
+            ),
             cleanup_unused_logos=update.cleanup_unused_logos,
             refresh_m3u_before_generation=update.refresh_m3u_before_generation,
         )

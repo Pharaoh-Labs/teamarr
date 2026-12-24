@@ -36,6 +36,7 @@ docker compose up -d
 - Teamarr warns you when ESPN refuses a request and schedules or guide data can be incomplete.
   See [the ESPN warning](docs/guide/troubleshooting.md#espn-http-403-warning).
 - Exception keywords can apply to managed team channels: an Ignore keyword's stream is left off, and any
+- Optionally, a game of a managed team is on its team channel only, with no duplicate event channel
   other keyword's stream gets its own channel for that team. Off by default. Each keyword can be set to
   do something else on team channels than on event channels (keyword channel, main channel or ignore).
   See [exception keywords on team channels](docs/guide/epg/teams.md#exception-keywords-on-team-channels).
