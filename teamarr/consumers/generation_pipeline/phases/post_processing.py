@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from teamarr.dispatcharr import EPGManager
@@ -92,6 +93,50 @@ def stage_dispatcharr_epg(
             logger.warning("[GENERATION] Programme wait failed: %s", exc)
 
 
+def _active_tvg_ids(context: GenerationContext) -> set[str]:
+    with context.db_factory() as conn:
+        rows = conn.execute("SELECT tvg_id FROM managed_channels WHERE deleted_at IS NULL")
+        return {row[0] for row in rows if row[0]}
+
+
+def strip_deleted_from_xmltv(
+    context: GenerationContext,
+    deleted: list[dict],
+    active_tvg_ids: Callable[[GenerationContext], set[str]] | None = None,
+) -> int:
+    """Take the channels this run just deleted out of the XMLTV it just wrote (#1350).
+
+    The file is published before the deletion stage. A channel whose delete
+    time passes between the two is in the file and then gone from Dispatcharr,
+    and stays in the file until the next run. A tvg-id an active channel still
+    carries is left alone. Returns the number of elements removed.
+    """
+    tvg_ids = {d["tvg_id"] for d in deleted if d.get("tvg_id")}
+    output_path = getattr(getattr(context.settings, "epg", None), "epg_output_path", None)
+    if not tvg_ids or not output_path:
+        return 0
+    output_file = Path(output_path)
+    if not output_file.exists():
+        return 0
+
+    from teamarr.utilities.xmltv import strip_channels
+
+    content = output_file.read_text(encoding="utf-8")
+    if not any(tvg_id in content for tvg_id in tvg_ids):
+        return 0
+    tvg_ids -= (active_tvg_ids or _active_tvg_ids)(context)
+    stripped, removed = strip_channels(content, tvg_ids)
+    if removed:
+        output_file.write_text(stripped, encoding="utf-8")
+        context.result.file_size = len(stripped)
+        logger.info(
+            "[GENERATION] Removed %d XMLTV element(s) of %d channel(s) deleted in this run",
+            removed,
+            len(tvg_ids),
+        )
+    return removed
+
+
 def stage_deletions(context: GenerationContext) -> None:
     """Process scheduled channel deletions without failing the generation run."""
     assert context.lifecycle_service is not None
@@ -107,6 +152,10 @@ def stage_deletions(context: GenerationContext) -> None:
             logger.info(
                 "[GENERATION] Deleted %d expired channel(s)", context.channels_deleted_count
             )
+            try:
+                strip_deleted_from_xmltv(context, deletion_result.deleted)
+            except Exception as exc:  # noqa: BLE001 - the deletions themselves succeeded
+                logger.warning("[GENERATION] Could not strip deleted channels from XMLTV: %s", exc)
     except Exception as exc:  # noqa: BLE001 - existing nonfatal boundary
         logger.warning("[GENERATION] Scheduled deletions failed: %s", exc)
         context.result.deletions = {"error": str(exc)}
