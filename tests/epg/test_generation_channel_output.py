@@ -53,7 +53,7 @@ def test_channel_reassignment_forwards_context_dependencies_and_records_relayout
     assert context.relayout is True
 
 
-def test_xmltv_save_skips_merge_when_no_content(tmp_path):
+def test_xmltv_save_writes_nothing_when_no_content_and_no_file(tmp_path):
     context = _context(tmp_path, tmp_path / "guide.xml")
 
     channel_output.stage_xmltv_save(
@@ -67,6 +67,28 @@ def test_xmltv_save_skips_merge_when_no_content(tmp_path):
     assert context.result.file_written is False
     assert context.result.file_path is None
     assert context.result.file_size == 0
+    assert not (tmp_path / "guide.xml").exists()
+
+
+def test_xmltv_save_empties_an_existing_file_when_no_content(tmp_path):
+    """#1350: the last run's channels must not outlive a run that has none."""
+    output_path = tmp_path / "guide.xml"
+    output_path.write_text(
+        '<tv><channel id="teamarr-event-401937103" />'
+        '<programme start="20261209000000" channel="teamarr-event-401937103" /></tv>',
+        encoding="utf-8",
+    )
+    context = _context(tmp_path, output_path)
+
+    channel_output.stage_xmltv_save(
+        context, get_team_xmltv=lambda _conn: [], get_group_xmltv=lambda _conn: []
+    )
+
+    written = output_path.read_text(encoding="utf-8")
+    assert "teamarr-event-401937103" not in written
+    assert "<channel" not in written and "<programme" not in written
+    assert written.lstrip().startswith("<") and "<tv" in written
+    assert context.result.file_written is True
 
 
 def test_xmltv_save_skips_merge_when_output_path_is_missing(tmp_path):
