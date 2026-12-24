@@ -773,7 +773,7 @@ export function EventGroupForm() {
                       <div className="space-y-1 mt-2">
                         <p className="text-xs text-muted-foreground">
                           {!(formData.include_teams?.length || formData.exclude_teams?.length)
-                            ? "No teams selected. All events will be matched."
+                            ? "No teams selected. The default team filter applies until you pick at least one."
                             : formData.team_filter_mode === "include"
                               ? `Only events involving ${formData.include_teams?.length} selected team(s) will be matched.`
                               : `Events involving ${formData.exclude_teams?.length} selected team(s) will be excluded.`}

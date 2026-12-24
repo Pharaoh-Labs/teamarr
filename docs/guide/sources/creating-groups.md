@@ -49,7 +49,7 @@ This is useful when a stream source mixes sports and you need to exclude specifi
 Narrow this source's matches to specific teams:
 
 - **Use default team filter** — inherit the global filter from [Subscriptions → Teams](../subscriptions#default-team-filter).
-- Or define a source-specific filter: choose **Include only selected teams** or **Exclude selected teams**, then pick teams. A source-specific filter applies even when the default team filter is switched off.
+- Or define a source-specific filter: choose **Include only selected teams** or **Exclude selected teams**, then pick teams. A source-specific filter applies even when the default team filter is switched off. With no teams picked it is not a filter, and the default team filter applies; to leave one source unfiltered, include every team.
 - **Include all playoff & All-Star games** — bypass the team filter for postseason and All-Star events, so you never miss them. A league can override this either way in [Per-League Channel Config](../channels/output#per-league-channel-config); the league's choice wins over the source's.
 
 ## Custom Regex
