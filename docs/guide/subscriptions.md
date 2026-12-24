@@ -60,7 +60,7 @@ In **Follow Teams** mode, the followed-teams list lives here in Subscriptions be
 
 The **Teams** tile adds an optional filter that narrows matched events down to specific teams — useful when a subscription pulls in a whole league (e.g. soccer [Follow Teams mode](#soccer-modes)) but you only care about a few teams in it.
 
-- **Enabled** toggle — turn the filter on or off without losing your selections.
+- **Enabled** toggle — turn the filter on or off without losing your selections. It switches this default only: a source with [its own team filter](sources/creating-groups#team-filtering) keeps applying it.
 - **Filter mode** — *Include only selected teams* (keep just these) or *Exclude selected teams* (drop these).
 - **Team selection** — search and pick teams, grouped by sport.
 

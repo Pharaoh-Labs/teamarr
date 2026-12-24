@@ -426,7 +426,7 @@ CREATE TABLE IF NOT EXISTS settings (
     default_include_teams JSON,                  -- Global include filter [{"provider":"espn","team_id":"33","league":"nfl"}, ...]
     default_exclude_teams JSON,                  -- Global exclude filter (same format)
     default_team_filter_mode TEXT DEFAULT 'include' CHECK(default_team_filter_mode IN ('include', 'exclude')),
-    team_filter_enabled BOOLEAN DEFAULT 1,       -- Master toggle to enable/disable team filtering
+    team_filter_enabled BOOLEAN DEFAULT 1,       -- Switch for the default team filter; a source's own filter applies either way (#1368)
     default_bypass_filter_for_playoffs BOOLEAN DEFAULT 0, -- Include all playoff and All-Star games regardless of team filter
 
     -- Scheduled Generation

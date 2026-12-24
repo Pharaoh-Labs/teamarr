@@ -230,7 +230,8 @@ class TeamFilterSettings:
     Groups can override this with their own include/exclude_teams settings.
     """
 
-    enabled: bool = True  # Master toggle - when False, filtering is skipped entirely
+    # Switch for the DEFAULT below. A source's own filter applies either way (#1368).
+    enabled: bool = True
     include_teams: list[dict] | None = None
     exclude_teams: list[dict] | None = None
     mode: str = "include"  # 'include' or 'exclude'
