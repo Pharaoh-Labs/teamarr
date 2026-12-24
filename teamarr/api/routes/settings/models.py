@@ -24,6 +24,20 @@ def to_model(model_cls: type[_ModelT], settings_obj: Any) -> _ModelT:
     return model_cls(**asdict(settings_obj))
 
 
+def sent_or_skip(update: BaseModel, field: str) -> Any:
+    """A clearable field's value if the client sent it, else "leave alone" (#1367).
+
+    For settings where NULL is a real value (a group id, an upper bound), the
+    database layer reads None as "clear" and only ``_NOT_PROVIDED`` as "not
+    mentioned". A Pydantic field the client omitted is None too, so passing it
+    straight through cleared every such setting a partial save did not name.
+    An explicit ``null`` in the body is still a clear.
+    """
+    from teamarr.database.settings.update import _NOT_PROVIDED
+
+    return getattr(update, field) if field in update.model_fields_set else _NOT_PROVIDED
+
+
 def unmask_or_skip(value: str | None) -> str | None:
     """Convert masked secret back to None so DB update skips the field."""
     return None if value == MASKED_SECRET else value
