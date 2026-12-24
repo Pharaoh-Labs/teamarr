@@ -16,6 +16,7 @@ from .models import (
     SchedulerSettingsModel,
     SchedulerSettingsUpdate,
     SchedulerStatusResponse,
+    sent_or_skip,
     to_model,
 )
 
@@ -81,7 +82,7 @@ def update_lifecycle_settings(update: LifecycleSettingsModel):
             channel_pre_buffer_minutes=update.channel_pre_buffer_minutes,
             channel_post_buffer_minutes=update.channel_post_buffer_minutes,
             channel_range_start=update.channel_range_start,
-            channel_range_end=update.channel_range_end,
+            channel_range_end=sent_or_skip(update, "channel_range_end"),
             channel_create_postponed=update.channel_create_postponed,
         )
 
@@ -160,7 +161,7 @@ def update_scheduler_settings(update: SchedulerSettingsUpdate):
             enabled=update.enabled,
             interval_minutes=update.interval_minutes,
             channel_reset_enabled=update.channel_reset_enabled,
-            channel_reset_cron=update.channel_reset_cron,
+            channel_reset_cron=sent_or_skip(update, "channel_reset_cron"),
             source_discovery_mode=update.source_discovery_mode,
             source_discovery_auto_max_streams=update.source_discovery_auto_max_streams,
             source_idle_days=update.source_idle_days,

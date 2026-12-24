@@ -16,6 +16,7 @@ from .models import (
     ConnectionTestResponse,
     DispatcharrSettingsModel,
     DispatcharrSettingsUpdate,
+    sent_or_skip,
     to_model,
     unmask_or_skip,
 )
@@ -42,6 +43,14 @@ def _api_key_update(value: str | None) -> str | None | object:
     return value.strip() or None
 
 
+def _label_update(update: DispatcharrSettingsUpdate) -> str | None | object:
+    """Omitted = keep the stored label; blank or null = remove it; else set it."""
+    value = sent_or_skip(update, "untagged_keyword_label")
+    if value is _NOT_PROVIDED:
+        return value
+    return (value or "").strip() or None
+
+
 @router.put("/settings/dispatcharr", response_model=DispatcharrSettingsModel)
 def update_dispatcharr_settings(update: DispatcharrSettingsUpdate):
     """Update Dispatcharr integration settings.
@@ -49,6 +58,9 @@ def update_dispatcharr_settings(update: DispatcharrSettingsUpdate):
     ``api_key`` (#817): omitted or masked keeps the stored key, an empty
     string removes it (the connection goes back to username/password), any
     other value replaces it.
+
+    A field left out of the body is unchanged (#1367). The profile, group and
+    label fields are cleared only by an explicit ``null``.
     """
     from teamarr.database.settings import (
         get_dispatcharr_settings,
@@ -64,13 +76,15 @@ def update_dispatcharr_settings(update: DispatcharrSettingsUpdate):
             password=unmask_or_skip(update.password),
             api_key=_api_key_update(update.api_key),
             epg_id=update.epg_id,
-            default_channel_profile_ids=update.default_channel_profile_ids,
-            default_stream_profile_id=update.default_stream_profile_id,
-            default_channel_group_id=update.default_channel_group_id,
-            default_channel_group_mode=update.default_channel_group_mode,
-            untagged_keyword_label=(update.untagged_keyword_label or "").strip() or None,
-            managed_team_channel_profile_ids=update.managed_team_channel_profile_ids,
-            managed_team_channel_group_id=update.managed_team_channel_group_id,
+            default_channel_profile_ids=sent_or_skip(update, "default_channel_profile_ids"),
+            default_stream_profile_id=sent_or_skip(update, "default_stream_profile_id"),
+            default_channel_group_id=sent_or_skip(update, "default_channel_group_id"),
+            default_channel_group_mode=sent_or_skip(update, "default_channel_group_mode"),
+            untagged_keyword_label=_label_update(update),
+            managed_team_channel_profile_ids=sent_or_skip(
+                update, "managed_team_channel_profile_ids"
+            ),
+            managed_team_channel_group_id=sent_or_skip(update, "managed_team_channel_group_id"),
             managed_team_channel_league_groups=update.managed_team_channel_league_groups,
             managed_team_channel_exception_keywords=(
                 update.managed_team_channel_exception_keywords
