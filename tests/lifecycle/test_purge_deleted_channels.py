@@ -100,11 +100,11 @@ def test_the_run_purges_at_the_history_retention(db_factory, db_conn):
 
     results = run_cleanup_tasks(db_factory, None, lambda *a, **k: None)
 
-    assert results["history"]["channels_purged"] == 1
+    assert results["channels"]["purged_count"] == 1
     assert _ids(db_conn) == [1, 2]
 
     db_conn.execute("UPDATE settings SET channel_history_retention_days = 30 WHERE id = 1")
     db_conn.commit()
     results = run_cleanup_tasks(db_factory, None, lambda *a, **k: None)
-    assert results["history"]["channels_purged"] == 1
+    assert results["channels"]["purged_count"] == 1
     assert _ids(db_conn) == [1]
