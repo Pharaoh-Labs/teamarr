@@ -47,6 +47,7 @@ def test_apply_runs_the_ordering_step_only(isolated_db, monkeypatch):
         "windows_synced": 1,
         "order_drift_synced": 2,
         "stats_refreshed": 40,
+        "membership_synced": 0,
     }
     # The button is the escape hatch: it bypasses the live pin like Generate does.
     assert seen["manual"] is True
@@ -105,9 +106,12 @@ def test_stream_limit_round_trips_through_the_api(isolated_db):
     # Omitting it leaves it alone (rules-only save).
     assert client.put(url, json={"rules": []}).json()["max_streams_per_channel"] == 5
     assert client.put(url, json={"rules": [], "max_streams_per_channel": -1}).status_code == 422
-    assert client.put(url, json={"rules": [], "max_streams_per_channel": 0}).json()[
-        "max_streams_per_channel"
-    ] == 0
+    assert (
+        client.put(url, json={"rules": [], "max_streams_per_channel": 0}).json()[
+            "max_streams_per_channel"
+        ]
+        == 0
+    )
 
 
 def _stats_rule(value):

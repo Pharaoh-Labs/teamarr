@@ -560,6 +560,10 @@ CREATE TABLE IF NOT EXISTS settings (
     pin_top_stream_while_live INTEGER DEFAULT 1,
     -- #1170: most streams kept on one channel after ordering; 0 = unlimited
     max_streams_per_channel INTEGER DEFAULT 0,
+    -- #1321: 0 = Teamarr never orders a channel's streams. It adds new ones at
+    -- the end of the order Dispatcharr holds and removes those that are gone;
+    -- the rules, the live pin and the stream limit do not apply
+    stream_ordering_enabled INTEGER DEFAULT 1,
 
     -- Postponed Event Label
     -- When true, prepends "Postponed: " to channel name, EPG title, subtitle, and description

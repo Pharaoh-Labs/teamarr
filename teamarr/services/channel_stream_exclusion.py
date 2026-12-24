@@ -224,8 +224,10 @@ def _apply_team_change(
             raise StreamNotOnChannel(f"Stream {stream_id} {state} team channel {team_id}")
         # The main channel and each keyword channel that exists (#1289): the
         # stream was on one of them, and only a list that changed is pushed.
+        from teamarr.database.channels.streams import keep_remote_order, stream_ordering_enabled
         from teamarr.database.managed_team_keyword_channels import list_keyword_channels
 
+        ordering_on = stream_ordering_enabled(conn)
         targets = [(channel["dispatcharr_channel_id"], active_stream_ids(conn, team_id))]
         for keyword_channel in list_keyword_channels(conn, team_id, present_only=True):
             targets.append(
@@ -239,6 +241,10 @@ def _apply_team_change(
     try:
         for dispatcharr_channel_id, ordered in targets:
             remote = _remote_streams(channel_manager, dispatcharr_channel_id)
+            if remote is not None and not ordering_on:
+                # Ordering off (#1321): take the stream out, or put it back at
+                # the end, and leave the rest where Dispatcharr has it.
+                ordered = keep_remote_order(remote, ordered)
             if remote is not None and remote != ordered:
                 _push(channel_manager, dispatcharr_channel_id, ordered)
     except Exception:

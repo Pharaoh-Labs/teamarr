@@ -6,6 +6,7 @@ CRUD operations for managed_channel_streams table.
 import json
 import logging
 import re
+from collections.abc import Iterable
 from sqlite3 import Connection
 
 from teamarr.database.aliases import list_aliases
@@ -831,8 +832,8 @@ def get_active_dispatcharr_stream_ids(conn: Connection) -> list[int]:
     """
     cursor = conn.execute(
         """SELECT DISTINCT s.dispatcharr_stream_id
-           FROM managed_channel_streams s
-           JOIN managed_channels mc ON mc.id = s.managed_channel_id
+           FROM managed_channels mc
+           CROSS JOIN managed_channel_streams s ON s.managed_channel_id = mc.id
            WHERE s.removed_at IS NULL
              AND mc.deleted_at IS NULL
              AND s.dispatcharr_stream_id IS NOT NULL"""
@@ -1117,6 +1118,19 @@ def clear_stream_stats(conn: Connection, group_id: int | None = None) -> int:
     return cursor.rowcount
 
 
+# Every scan of "the streams on live channels" starts from the channels
+# (#1321 sweep). Deleted channels keep their stream rows, with removed_at still
+# NULL, so the rows of live channels are a sliver of the table: on a real
+# install 84 of 97,910. Joined the other way round SQLite walked all of them
+# and probed the channel for each (45 ms a scan, several scans a run, growing
+# with every channel ever made); CROSS JOIN pins the order to channels first
+# (0.1 ms). The two ordered scans return the same rows in the same order; the
+# DISTINCT id list has no ORDER BY and is consumed as a set.
+_LIVE_CHANNEL_STREAMS = (
+    "CROSS JOIN managed_channel_streams ON managed_channel_streams.managed_channel_id = mc.id"
+)
+
+
 def get_all_channel_streams(
     conn: Connection,
     channel_ids: list[int] | None = None,
@@ -1146,8 +1160,8 @@ def get_all_channel_streams(
         )
     else:
         cursor = conn.execute(
-            f"""SELECT managed_channel_streams.* FROM managed_channel_streams
-               JOIN managed_channels mc ON mc.id = managed_channel_streams.managed_channel_id
+            f"""SELECT managed_channel_streams.* FROM managed_channels mc
+               {_LIVE_CHANNEL_STREAMS}
                WHERE managed_channel_streams.removed_at IS NULL
                  AND mc.deleted_at IS NULL
                ORDER BY managed_channel_streams.managed_channel_id, {_STREAM_ORDER}""",
@@ -1159,17 +1173,75 @@ def get_all_channel_streams(
     return grouped
 
 
+def stream_ordering_enabled(conn: Connection) -> bool:
+    """Whether Teamarr orders a channel's streams at all (#1321). Default True.
+
+    Off, the order Dispatcharr holds is somebody else's (another tool, the
+    user) and every writer of a channel's stream list goes through
+    :func:`keep_remote_order`. A database without the column or the row reads
+    as on: ordering is the behaviour every install had before the switch.
+    """
+    try:
+        row = conn.execute("SELECT stream_ordering_enabled FROM settings WHERE id = 1").fetchone()
+    except Exception:  # noqa: BLE001 - an unreadable setting keeps ordering on
+        return True
+    if not row or row[0] is None:
+        return True
+    return bool(row[0])
+
+
+def keep_remote_order(remote: Iterable[int], wanted: Iterable[int]) -> list[int]:
+    """The list to send when Teamarr must not order a channel (#1321).
+
+    ``remote`` is what Dispatcharr holds, in its order; ``wanted`` is the set
+    Teamarr wants on the channel, in priority order. Streams on both keep
+    Dispatcharr's order, a stream Teamarr no longer wants is dropped, and a
+    wanted stream Dispatcharr lacks goes at the end. When the two hold the
+    same streams the result IS ``remote``, so a caller that pushes only on a
+    difference never pushes for order alone.
+    """
+    wanted = list(dict.fromkeys(wanted))
+    wanted_set = set(wanted)
+    kept = [stream_id for stream_id in dict.fromkeys(remote) if stream_id in wanted_set]
+    kept_set = set(kept)
+    return kept + [stream_id for stream_id in wanted if stream_id not in kept_set]
+
+
+def channel_for_stream_edit(channel_manager, channel_id: int, ordering_on: bool):
+    """The Dispatcharr channel a stream list is about to be built on (#1321).
+
+    With ordering on, the cached channel: Teamarr owns the order and the
+    end-of-run pass converges it. With ordering off the list being edited is
+    somebody else's order, so it is read from Dispatcharr now — the cache is
+    as old as the start of the run, and an edit built on it would send back
+    an order another tool has since changed. ``None`` when it cannot be read.
+    """
+    if ordering_on:
+        return channel_manager.get_channel(channel_id)
+    return channel_manager.get_channel(channel_id, use_cache=False)
+
+
+def ordering_on_for(db_factory) -> bool:
+    """`stream_ordering_enabled` for a caller that holds no connection."""
+    try:
+        with db_factory() as conn:
+            return stream_ordering_enabled(conn)
+    except Exception:  # noqa: BLE001 - an unreadable setting keeps ordering on
+        return True
+
+
 def max_streams_per_channel(conn: Connection) -> int:
     """The stream limit per channel (#1170). 0 = unlimited.
 
     Read straight from the settings row: the readers below call it once per
     scan, and a database without the column or the row (older schema, a
-    minimal test fixture) reads as unlimited.
+    minimal test fixture) reads as unlimited. With stream ordering switched
+    off (#1321) there is no "best N" to keep, so the limit reads as none.
     """
+    if not stream_ordering_enabled(conn):
+        return 0
     try:
-        row = conn.execute(
-            "SELECT max_streams_per_channel FROM settings WHERE id = 1"
-        ).fetchone()
+        row = conn.execute("SELECT max_streams_per_channel FROM settings WHERE id = 1").fetchone()
     except Exception:  # noqa: BLE001 - an unreadable setting means no limit
         return 0
     try:
@@ -1281,8 +1353,8 @@ def get_all_ordered_stream_ids(
         f"""SELECT managed_channel_streams.managed_channel_id,
                   managed_channel_streams.dispatcharr_stream_id,
                   {outside_count}
-           FROM managed_channel_streams
-           JOIN managed_channels mc ON mc.id = managed_channel_streams.managed_channel_id
+           FROM managed_channels mc
+           {_LIVE_CHANNEL_STREAMS}
            WHERE managed_channel_streams.removed_at IS NULL
              AND mc.deleted_at IS NULL
              AND (managed_channel_streams.attach_at IS NULL

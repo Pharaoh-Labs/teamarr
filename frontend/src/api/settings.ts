@@ -242,6 +242,8 @@ export interface StreamOrderingSettings {
   pin_top_stream_while_live: boolean
   /** #1170: most streams kept on one channel after ordering; 0 = unlimited. */
   max_streams_per_channel: number
+  /** #1321: false = Teamarr keeps the order Dispatcharr holds and only adds and removes streams. */
+  stream_ordering_enabled: boolean
 }
 
 export interface StreamOrderingSettingsUpdate {
@@ -250,6 +252,8 @@ export interface StreamOrderingSettingsUpdate {
   pin_top_stream_while_live?: boolean
   /** Omit to leave the stream limit unchanged; 0 = unlimited. */
   max_streams_per_channel?: number
+  /** Omit to leave the ordering switch unchanged. */
+  stream_ordering_enabled?: boolean
 }
 
 export interface StreamOrderingScope {

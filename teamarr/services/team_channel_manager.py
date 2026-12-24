@@ -1158,11 +1158,15 @@ class TeamChannelManager:
     # Stream ordering
     # ------------------------------------------------------------------
 
-    def sync_stream_ordering(self) -> dict[str, int]:
+    def sync_stream_ordering(self, order_known: bool = True) -> dict[str, int]:
         """Apply scoped ordering and active windows to durable team channels.
 
         Opens its own connection and issues its own PATCHes; the caller must
         not hold a database connection across this call (#735, #826).
+
+        ``order_known`` is whether the caller's read of Dispatcharr succeeded.
+        It matters only with ordering off (#1321): the lists sent are built on
+        Dispatcharr's order, so on a failed read nothing is sent.
         """
         result = {"channels": 0, "streams": 0, "errors": 0}
         channels = self._channels
@@ -1186,13 +1190,30 @@ class TeamChannelManager:
         }
         pushes: list[tuple[str, int, list[int]]] = []
         plans: list[tuple[dict, Any, list]] = []
+        from teamarr.database.channels.streams import keep_remote_order, stream_ordering_enabled
+
         with self._db_factory() as conn:
+            # Ordering off (#1321): nothing is scored; each channel keeps the
+            # order Dispatcharr holds and only its membership is synced. The
+            # event pass re-read Dispatcharr just before this, so
+            # ``remote_order`` is current; when that read failed the cache is
+            # old and nothing is built on it.
+            ordering_on = stream_ordering_enabled(conn)
+            if not ordering_on and not order_known:
+                logger.warning(
+                    "[TEAM_CHANNEL] Dispatcharr's stream order could not be read; "
+                    "team channel streams left as they are this run"
+                )
+                return result
             # Scoped to this connection. The managed-team ruleset does not
             # depend on the team, so the factory resolves it once into this
             # cache instead of once per team (#1196).
             ordering_cache: dict = {}
             for team in list_enabled_managed_teams(conn):
                 if not team.get("dispatcharr_channel_id"):
+                    continue
+                if not ordering_on:
+                    plans.append((team, None, []))
                     continue
                 rows = conn.execute(
                     "SELECT * FROM managed_team_channel_streams "
@@ -1220,7 +1241,7 @@ class TeamChannelManager:
             [
                 row["dispatcharr_stream_id"]
                 for _, service, rows in plans
-                if uses_stats_rules(service)
+                if service is not None and uses_stats_rules(service)
                 for row in rows
             ],
             self._db_factory,
@@ -1266,6 +1287,8 @@ class TeamChannelManager:
 
                 now = now_utc()
                 ordered = active_stream_ids(conn, team["id"], now)
+                if not ordering_on and channel_id in remote_order:
+                    ordered = keep_remote_order(remote_order[channel_id], ordered)
                 if channel_id in remote_order and ordered != remote_order[channel_id]:
                     pushes.append((team["team_name"], channel_id, ordered))
                 # The team's keyword channels (#1289): each carries its own
@@ -1275,6 +1298,8 @@ class TeamChannelManager:
                     ordered = active_stream_ids(
                         conn, team["id"], now, exception_keyword=keyword_channel.exception_keyword
                     )
+                    if not ordering_on and keyword_id in remote_order:
+                        ordered = keep_remote_order(remote_order[keyword_id], ordered)
                     if keyword_id in remote_order and ordered != remote_order[keyword_id]:
                         pushes.append(
                             (

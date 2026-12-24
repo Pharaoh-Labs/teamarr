@@ -33,6 +33,8 @@ class ApplyStreamOrderingResponse(BaseModel):
     windows_synced: int = 0
     order_drift_synced: int = 0
     stats_refreshed: int = 0
+    # Ordering off (#1321): channels whose streams were added or removed, order kept
+    membership_synced: int = 0
 
 
 @router.post("/settings/stream-ordering/apply", response_model=ApplyStreamOrderingResponse)
@@ -211,6 +213,7 @@ def update_stream_ordering_settings(update: StreamOrderingSettingsUpdate):
     from teamarr.database.settings import (
         get_stream_ordering_settings,
         update_max_streams_per_channel,
+        update_stream_ordering_enabled,
         update_stream_ordering_pin_top_while_live,
         update_stream_ordering_rules,
     )
@@ -223,6 +226,8 @@ def update_stream_ordering_settings(update: StreamOrderingSettingsUpdate):
             update_stream_ordering_pin_top_while_live(conn, update.pin_top_stream_while_live)
         if update.max_streams_per_channel is not None:
             update_max_streams_per_channel(conn, update.max_streams_per_channel)
+        if update.stream_ordering_enabled is not None:
+            update_stream_ordering_enabled(conn, update.stream_ordering_enabled)
 
     # Return updated settings
     with get_db() as conn:
@@ -264,9 +269,7 @@ def update_managed_team_stream_ordering_scope(update: ManagedTeamStreamOrderingS
             use_global_scoring=update.use_global_scoring,
             use_global_priority=update.use_global_priority,
         )
-        return _managed_team_scope_model(
-            scope, bool(list_enabled_managed_teams(conn))
-        )
+        return _managed_team_scope_model(scope, bool(list_enabled_managed_teams(conn)))
 
 
 @router.get("/settings/stream-ordering/scopes", response_model=list[StreamOrderingScopeModel])

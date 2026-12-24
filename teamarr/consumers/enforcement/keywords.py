@@ -402,11 +402,17 @@ class KeywordEnforcer:
         if not self._channel_manager:
             return
 
+        from teamarr.database.channels.streams import channel_for_stream_edit, ordering_on_for
+
+        # Ordering off (#1321): each list is edited as Dispatcharr holds it now.
+        ordering_on = ordering_on_for(self._db_factory)
         try:
             with self._dispatcharr_lock:
                 # Remove from source
                 if from_channel_id:
-                    channel = self._channel_manager.get_channel(from_channel_id)
+                    channel = channel_for_stream_edit(
+                        self._channel_manager, from_channel_id, ordering_on
+                    )
                     if channel and channel.streams:
                         # streams is tuple[int, ...] — filter out the moved stream
                         streams = [s for s in channel.streams if s != stream_id]
@@ -421,7 +427,9 @@ class KeywordEnforcer:
 
                 # Add to target
                 if to_channel_id:
-                    channel = self._channel_manager.get_channel(to_channel_id)
+                    channel = channel_for_stream_edit(
+                        self._channel_manager, to_channel_id, ordering_on
+                    )
                     if channel:
                         # streams is tuple[int, ...] of stream IDs
                         streams = list(channel.streams) if channel.streams else []

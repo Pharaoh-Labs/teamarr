@@ -330,6 +330,10 @@ class StreamOrderingSettings:
     # attached; the live pin and keyword streams are outside the count. 0 = no
     # limit.
     max_streams_per_channel: int = 0
+    # False = Teamarr leaves the order of a channel's streams to Dispatcharr
+    # (#1321): new streams go at the end, gone ones are removed, and the rules,
+    # the live pin and the stream limit above do not apply.
+    stream_ordering_enabled: bool = True
 
 
 @dataclass

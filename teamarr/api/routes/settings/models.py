@@ -510,6 +510,14 @@ class StreamOrderingSettingsModel(BaseModel):
             "The live-pinned stream is never held back; keyword streams are not counted."
         ),
     )
+    stream_ordering_enabled: bool = Field(
+        True,
+        description=(
+            "False = Teamarr never orders a channel's streams (#1321): new streams are "
+            "added at the end of the order Dispatcharr holds, gone ones are removed, "
+            "and the rules, the live pin and the stream limit do not apply."
+        ),
+    )
 
 
 class StreamOrderingSettingsUpdate(BaseModel):
@@ -523,6 +531,9 @@ class StreamOrderingSettingsUpdate(BaseModel):
     )
     max_streams_per_channel: int | None = Field(
         None, ge=0, le=500, description="Omit to leave the stream limit unchanged; 0 = unlimited"
+    )
+    stream_ordering_enabled: bool | None = Field(
+        None, description="Omit to leave the ordering switch unchanged"
     )
 
 

@@ -812,6 +812,7 @@ class ChannelCreator(_LifecycleHost):
             get_managed_channel,
             get_ordered_stream_ids,
         )
+        from teamarr.database.channels.streams import keep_remote_order, stream_ordering_enabled
 
         channel = get_managed_channel(conn, channel_id)
         if not channel or channel.deleted_at:
@@ -823,6 +824,27 @@ class ChannelCreator(_LifecycleHost):
             if row.dispatcharr_stream_id in record.added_streams
         }
         remote = record.remote_streams
+        ordering_on = stream_ordering_enabled(conn)
+        if not ordering_on:
+            # Ordering off (#1321): the list is built on Dispatcharr's order,
+            # and the one captured when the stream was queued is as old as the
+            # run's start. Read the channel again now.
+            fresh = None
+            if self._channel_manager and channel.dispatcharr_channel_id:
+                with self._dispatcharr_lock:
+                    fresh = self._channel_manager.get_channel(
+                        channel.dispatcharr_channel_id, use_cache=False
+                    )
+            remote = tuple(fresh.streams or ()) if fresh is not None else None
+            if remote is None:
+                # Nothing to add the streams to without ordering the channel.
+                # Same end state as a refused update: the rows go, and the
+                # next run adds them again.
+                if added_streams:
+                    self._rollback_stream_push(
+                        conn, result, channel.id, added_streams, "Channel could not be read"
+                    )
+                return
         # The feed viewers are watching (slot 1 of a live channel) is outside
         # the stream limit (#1170), so the limit never takes it off here.
         live_pinned = (
@@ -842,6 +864,10 @@ class ChannelCreator(_LifecycleHost):
             )
             if phantoms:
                 ordered = [stream_id for stream_id in ordered if stream_id not in phantoms]
+            if not ordering_on:
+                # Ordering off (#1321): the new streams go at the end of the
+                # order Dispatcharr holds; nothing already there moves.
+                ordered = keep_remote_order(remote, ordered)
 
         # Keep the feed viewers are watching in slot 1 during a live event.
         if live_pinned is not None and live_pinned in ordered:
