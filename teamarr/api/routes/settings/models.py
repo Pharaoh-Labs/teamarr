@@ -360,7 +360,7 @@ class TSDBKeyValidationResponse(BaseModel):
 class TeamFilterSettingsModel(BaseModel):
     """Default team filtering settings for event groups."""
 
-    enabled: bool = True  # Master toggle - when False, filtering is skipped
+    enabled: bool = True  # Default filter on/off; a source's own filter applies either way
     include_teams: list[dict] | None = None
     exclude_teams: list[dict] | None = None
     mode: str = "include"

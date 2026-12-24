@@ -429,7 +429,7 @@ export function GlobalDefaults({
               <div className="flex justify-between items-center">
                 <p className="text-xs text-muted-foreground">
                   {!teamFilter.enabled
-                    ? "Team filtering is disabled. All events will be matched."
+                    ? "The default team filter is off. A source with its own team filter still applies it."
                     : !(teamFilter.include_teams?.length || teamFilter.exclude_teams?.length)
                       ? "No teams selected. All events will be matched."
                       : teamFilter.mode === "include"

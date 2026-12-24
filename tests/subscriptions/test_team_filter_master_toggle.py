@@ -1,10 +1,10 @@
-"""Tests for the team filter master toggle (settings.team_filter_enabled).
+"""Tests for the Default Team Filter switch (settings.team_filter_enabled).
 
-Bead `teamarr-zer`: when the global toggle is off, _get_effective_team_filter
-must return no-filter regardless of group-level or global team selections.
-That single chokepoint controls both the per-event filter (_filter_by_teams)
-and the post-filter channel cleanup (_cleanup_team_filtered_channels), so
-flipping the toggle truly disables team filtering end-to-end.
+The switch turns the global DEFAULT filter off. A source's own filter applies
+either way (#1368): the switch used to be a master (bead `teamarr-zer`) and
+silenced every source's filter while the source page still said it was active.
+_get_effective_team_filter is the one chokepoint for both the per-event filter
+(_filter_by_teams) and the channel cleanup (_cleanup_team_filtered_channels).
 """
 
 from unittest.mock import MagicMock, patch
@@ -35,28 +35,36 @@ def _patch_settings(settings: TeamFilterSettings):
     )
 
 
-class TestMasterToggleOff:
-    """When settings.enabled=False, all filtering is bypassed."""
+class TestDefaultSwitchOff:
+    """settings.enabled=False drops the global default, never a source's own filter."""
 
-    def test_toggle_off_overrides_group_include_filter(self, processor, mock_conn):
-        group = FakeGroup(
-            include_teams=[{"provider": "espn", "team_id": "1", "league": "nhl"}],
-            team_filter_mode="include",
-        )
+    def test_switch_off_keeps_source_include_filter(self, processor, mock_conn):
+        teams = [{"provider": "espn", "team_id": "1", "league": "nhl"}]
+        group = FakeGroup(include_teams=teams, team_filter_mode="include")
         with _patch_settings(TeamFilterSettings(enabled=False)):
             result = processor._get_effective_team_filter(group, mock_conn)
-        assert result == (None, None, "include", False)
+        assert result == (teams, None, "include", False)
 
-    def test_toggle_off_overrides_group_exclude_filter(self, processor, mock_conn):
-        group = FakeGroup(
-            exclude_teams=[{"provider": "espn", "team_id": "2", "league": "nba"}],
-            team_filter_mode="exclude",
-        )
+    def test_switch_off_keeps_source_exclude_filter(self, processor, mock_conn):
+        teams = [{"provider": "espn", "team_id": "2", "league": "nba"}]
+        group = FakeGroup(exclude_teams=teams, team_filter_mode="exclude")
         with _patch_settings(TeamFilterSettings(enabled=False)):
             result = processor._get_effective_team_filter(group, mock_conn)
-        assert result == (None, None, "include", False)
+        assert result == (None, teams, "exclude", False)
 
-    def test_toggle_off_overrides_global_default_filter(self, processor, mock_conn):
+    def test_switch_off_source_filter_wins_over_stored_default(self, processor, mock_conn):
+        teams = [{"provider": "espn", "team_id": "1", "league": "nhl"}]
+        group = FakeGroup(include_teams=teams, team_filter_mode="include")
+        global_settings = TeamFilterSettings(
+            enabled=False,
+            exclude_teams=[{"provider": "espn", "team_id": "9", "league": "nhl"}],
+            mode="exclude",
+        )
+        with _patch_settings(global_settings):
+            result = processor._get_effective_team_filter(group, mock_conn)
+        assert result == (teams, None, "include", False)
+
+    def test_switch_off_drops_global_default_filter(self, processor, mock_conn):
         group = FakeGroup()
         global_settings = TeamFilterSettings(
             enabled=False,
@@ -67,20 +75,24 @@ class TestMasterToggleOff:
             result = processor._get_effective_team_filter(group, mock_conn)
         assert result == (None, None, "include", False)
 
-    def test_toggle_off_drops_playoff_bypass(self, processor, mock_conn):
-        # Even if global bypass is on, master-off means no filtering happens,
-        # so bypass is irrelevant. Return False to keep callsite logic simple.
+    def test_switch_off_source_filter_keeps_its_playoff_bypass(self, processor, mock_conn):
         group = FakeGroup(
             include_teams=[{"provider": "espn", "team_id": "1", "league": "nhl"}],
             bypass_filter_for_playoffs=True,
         )
+        with _patch_settings(TeamFilterSettings(enabled=False)):
+            _, _, _, bypass = processor._get_effective_team_filter(group, mock_conn)
+        assert bypass is True
+
+    def test_switch_off_no_source_filter_drops_playoff_bypass(self, processor, mock_conn):
+        # Nothing is filtered, so there is nothing to bypass.
         global_settings = TeamFilterSettings(enabled=False, bypass_filter_for_playoffs=True)
         with _patch_settings(global_settings):
-            _, _, _, bypass = processor._get_effective_team_filter(group, mock_conn)
+            _, _, _, bypass = processor._get_effective_team_filter(FakeGroup(), mock_conn)
         assert bypass is False
 
 
-class TestMasterToggleOn:
+class TestDefaultSwitchOn:
     """When settings.enabled=True, the original priority chain is preserved."""
 
     def test_toggle_on_uses_group_filter(self, processor, mock_conn):
