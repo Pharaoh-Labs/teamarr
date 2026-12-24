@@ -199,3 +199,32 @@ def merge_xmltv_content(
     # peak-memory hotspot on large guides).
     indent(root, space="  ")
     return tostring(root, encoding="unicode")
+
+
+def strip_channels(xmltv_content: str, channel_ids: set[str]) -> tuple[str, int]:
+    """Remove the given channels and their programmes from an XMLTV document.
+
+    Returns the document and the number of elements removed. Content that does
+    not parse, or holds none of the ids, comes back unchanged with 0.
+    """
+    import xml.etree.ElementTree as ET
+
+    if not channel_ids or not any(cid in xmltv_content for cid in channel_ids):
+        return xmltv_content, 0
+    try:
+        root = ET.fromstring(xmltv_content)
+    except ET.ParseError:
+        return xmltv_content, 0
+
+    doomed = [
+        el
+        for el in root
+        if (el.tag == "channel" and el.get("id") in channel_ids)
+        or (el.tag == "programme" and el.get("channel") in channel_ids)
+    ]
+    if not doomed:
+        return xmltv_content, 0
+    for el in doomed:
+        root.remove(el)
+    indent(root, space="  ")
+    return tostring(root, encoding="unicode"), len(doomed)

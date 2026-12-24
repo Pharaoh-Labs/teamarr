@@ -130,3 +130,70 @@ def test_stream_audit_keeps_stale_detection_and_audit_failures_isolated():
     post_processing.stage_stream_audit(context, stale_group_detector=stale, stream_audit=audit)
 
     assert calls == ["stale", (context.db_factory, context.dispatcharr_client)]
+
+
+_GUIDE = (
+    '<tv generator-info-name="Teamarr">'
+    '<channel id="teamarr-event-1"><display-name>Gone</display-name></channel>'
+    '<channel id="teamarr-event-2"><display-name>Kept</display-name></channel>'
+    '<programme start="20261208000000 +0000" stop="20261208040000 +0000" channel="teamarr-event-1">'
+    "<title>Game</title></programme>"
+    '<programme start="20261208040000 +0000" stop="20261209040000 +0000" channel="teamarr-event-1">'
+    "<title>Postgame</title></programme>"
+    '<programme start="20261208000000 +0000" stop="20261208040000 +0000" channel="teamarr-event-2">'
+    "<title>Other</title></programme>"
+    "</tv>"
+)
+
+
+def _deletion_context(tmp_path, deleted):
+    guide = tmp_path / "guide.xml"
+    guide.write_text(_GUIDE, encoding="utf-8")
+    context = _context(
+        settings=SimpleNamespace(epg=SimpleNamespace(epg_output_path=str(guide))),
+        lifecycle_service=SimpleNamespace(
+            process_scheduled_deletions=lambda: SimpleNamespace(deleted=deleted, errors=[])
+        ),
+    )
+    context.result.file_size = len(_GUIDE)
+    return context, guide
+
+
+def test_a_channel_deleted_in_the_run_leaves_the_xmltv_it_just_wrote(tmp_path, monkeypatch):
+    """#1350: the file is written before the deletion stage."""
+    context, guide = _deletion_context(
+        tmp_path, [{"channel_id": 7, "channel_name": "Gone", "tvg_id": "teamarr-event-1"}]
+    )
+    monkeypatch.setattr(post_processing, "_active_tvg_ids", lambda _context: set())
+
+    post_processing.stage_deletions(context)
+
+    written = guide.read_text(encoding="utf-8")
+    assert "teamarr-event-1" not in written
+    assert written.count("<programme") == 1 and 'channel="teamarr-event-2"' in written
+    assert '<channel id="teamarr-event-2">' in written
+    assert context.result.deletions == {"deleted_count": 1, "error_count": 0}
+    assert context.result.file_size == len(written)
+
+
+def test_a_tvg_id_an_active_channel_still_carries_is_left_in_the_file(tmp_path):
+    context, guide = _deletion_context(tmp_path, [])
+    removed = post_processing.strip_deleted_from_xmltv(
+        context,
+        [{"tvg_id": "teamarr-event-1"}],
+        active_tvg_ids=lambda _context: {"teamarr-event-1"},
+    )
+    assert removed == 0
+    assert guide.read_text(encoding="utf-8") == _GUIDE
+
+
+def test_a_deleted_channel_not_in_the_file_leaves_it_untouched(tmp_path):
+    context, guide = _deletion_context(tmp_path, [])
+    before = guide.stat().st_mtime_ns
+    removed = post_processing.strip_deleted_from_xmltv(
+        context,
+        [{"tvg_id": "teamarr-event-99"}, {"channel_id": 3}],
+        active_tvg_ids=lambda _c: set(),
+    )
+    assert removed == 0
+    assert guide.stat().st_mtime_ns == before
