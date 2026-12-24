@@ -28,6 +28,8 @@ export interface DispatcharrSettings {
   managed_team_channel_league_groups: boolean
   // true = exception keywords apply to managed team channels (#1289)
   managed_team_channel_exception_keywords: boolean
+  // true = no event channel for a game of a team with a managed team channel (#1353)
+  managed_team_channel_replaces_event_channel: boolean
   // Clean up ALL unused logos in Dispatcharr after generation
   cleanup_unused_logos: boolean
   // Refresh the Dispatcharr M3U account before a generation run and a group preview (#1120)

@@ -109,6 +109,19 @@ Every decision that could orphan or duplicate a channel is made only on evidence
 
 Turn management off from **EPG → Team EPG** to release a channel. Teamarr applies that during the next manual or scheduled generation: it removes the proven Teamarr-owned Dispatcharr channel, then its ownership and stream-membership records. If Teamarr cannot prove ownership or Dispatcharr deletion fails, the generation records the error so a manual replacement cannot be deleted accidentally. Deactivating a team is different: the channel, its number and its identity are kept, its streams are released, and its guide stops updating until the team is active again. Deleting a team removes its configuration and its proven Teamarr-owned channel immediately; a team with no managed channel can be deleted without a Dispatcharr connection.
 
+### No event channel for a managed team's games
+
+By default a game of a managed team is on two channels: the team's channel and the league's event channel for that game.
+
+Set **Channels → Dispatcharr Output → Managed Team Channel Output → Event channels for these teams' games** to **Do not create** to keep it on the team channel only. No event channel is created for a game when either of its teams has a managed team channel, and an event channel that already exists for such a game is removed on the next run.
+
+- It applies to a team whose channel exists in Dispatcharr and takes the game: the team is active and the game is in one of the team's leagues. A team whose channel has not been created yet keeps its event channels until it has.
+- The game leaves the league's event channels for everyone, including viewers of the other team.
+- The game's keyword channels ("Bears at Lions (4K)") are event channels and go with it. Turn on [exception keywords for team channels](#exception-keywords-on-team-channels) to keep keyword channels on the team.
+- When both teams have a managed channel, the game is on both team channels.
+
+Do not use the [team filter](../subscriptions.md) for this: a team channel takes its streams from the games the team filter keeps, so excluding the team empties its own channel.
+
 ### Exception keywords on team channels
 
 By default a managed team channel ignores the [Exception Keywords](../channels/consolidation.md#exception-keywords) list: every stream matched to the team's game is attached to its one channel, including a stream an Ignore keyword drops from event channels.

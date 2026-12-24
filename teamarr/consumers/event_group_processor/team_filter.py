@@ -190,6 +190,78 @@ class TeamFiltering:
 
         return None, None, "include", bypass_playoffs
 
+    def _managed_team_owners(self, conn) -> dict[tuple[str, str], list[set[str]]]:
+        """(provider, team id) -> league sets of the teams whose channel replaces event channels.
+
+        Empty unless `managed_team_channel_replaces_event_channel` is on (#1353).
+        A team counts on the same terms on which its channel takes a game's
+        streams (`TeamChannelManager.sync_stream_memberships`): the managed
+        toggle is on, the channel exists in Dispatcharr, the team is active,
+        and the game is in one of the team's leagues. A team whose channel is
+        not there yet keeps its event channel until it is.
+        """
+        row = conn.execute(
+            "SELECT managed_team_channel_replaces_event_channel FROM settings WHERE id = 1"
+        ).fetchone()
+        if not row or not row[0]:
+            return {}
+        from teamarr.database.managed_team_channels import list_enabled_managed_teams
+        from teamarr.services.team_channel_manager import TeamChannelManager
+
+        owners: dict[tuple[str, str], list[set[str]]] = {}
+        for team in list_enabled_managed_teams(conn):
+            if not team.get("dispatcharr_channel_id") or not team.get("active", 1):
+                continue
+            key = (team.get("provider") or "espn", str(team.get("provider_team_id", "")))
+            owners.setdefault(key, []).append(TeamChannelManager._team_leagues(team))
+        return owners
+
+    def _filter_managed_team_games(
+        self, matched_streams: list[dict], conn
+    ) -> tuple[list[dict], set[str]]:
+        """Drop the games a managed team channel carries, when the setting says so (#1353).
+
+        Must run AFTER the team channels have collected this source's matches
+        (`_matched_stream_callback`): they are fed from the same list, so
+        dropping first would empty the channel the game is meant to be on.
+        That is also why the team filter cannot be used for this.
+
+        Returns the kept matches and the segment-aware event ids dropped.
+        """
+        owners = self._managed_team_owners(conn)
+        if not owners:
+            return matched_streams, set()
+        from teamarr.consumers.event_group_processor.processor import _segment_event_id
+
+        kept: list[dict] = []
+        dropped: set[str] = set()
+        for match in matched_streams:
+            event = match.get("event")
+            if event is not None and self._on_a_managed_team_channel(event, owners):
+                if event_id := _segment_event_id(match):
+                    dropped.add(event_id)
+                continue
+            kept.append(match)
+        if dropped:
+            logger.info(
+                "[EVENT_EPG] %d event channel(s) not made: the game is on a managed team channel",
+                len(dropped),
+            )
+        return kept, dropped
+
+    @staticmethod
+    def _on_a_managed_team_channel(
+        event: Event, owners: dict[tuple[str, str], list[set[str]]]
+    ) -> bool:
+        provider = str(getattr(event, "provider", None) or "")
+        for side in (event.home_team, event.away_team):
+            if side is None:
+                continue
+            for leagues in owners.get((provider, str(side.id)), []):
+                if event.league in leagues:
+                    return True
+        return False
+
     def _team_matches_filter(
         self,
         team,
@@ -227,8 +299,13 @@ class TeamFiltering:
         conn: Connection,
         all_matched_events: dict[str, Event],
         passed_event_ids: set[str],
+        managed_team_event_ids: set[str] | None = None,
     ) -> int:
         """Delete existing channels that don't pass team filter.
+
+        `managed_team_event_ids` are the events dropped because a managed team
+        channel carries them (#1353); their channels are removed the same way,
+        with their own reason.
 
         When teams are added to exclude list (or removed from include list),
         existing channels for those teams should be deleted.
@@ -254,7 +331,8 @@ class TeamFiltering:
         # Get effective team filter (group -> parent -> global)
         include_teams, exclude_teams, mode, _bypass = self._get_effective_team_filter(group, conn)
 
-        if not include_teams and not exclude_teams:
+        managed_team_event_ids = managed_team_event_ids or set()
+        if not include_teams and not exclude_teams and not managed_team_event_ids:
             return 0  # No filter configured
 
         # Get all existing channels for this group
@@ -274,13 +352,19 @@ class TeamFiltering:
                 continue
 
             # Event was matched but didn't pass filter - delete the channel
-            success = self._delete_channel_for_team_filter(conn, channel, reason="team_filter")
+            on_team_channel = event_id in managed_team_event_ids
+            success = self._delete_channel_for_team_filter(
+                conn, channel, reason="managed_team_channel" if on_team_channel else "team_filter"
+            )
             if success:
                 deleted_count += 1
                 logger.info(
-                    "[EVENT_EPG] Deleted channel '%s' (event_id=%s) - team excluded by filter",
+                    "[EVENT_EPG] Deleted channel '%s' (event_id=%s) - %s",
                     channel.channel_name,
                     event_id,
+                    "the game is on a managed team channel"
+                    if on_team_channel
+                    else "team excluded by filter",
                 )
 
         return deleted_count

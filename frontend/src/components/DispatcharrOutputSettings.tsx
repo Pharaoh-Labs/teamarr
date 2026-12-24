@@ -89,6 +89,8 @@ export function DispatcharrOutputSettings() {
       managed_team_channel_league_groups: settings.dispatcharr.managed_team_channel_league_groups,
       managed_team_channel_exception_keywords:
         settings.dispatcharr.managed_team_channel_exception_keywords,
+      managed_team_channel_replaces_event_channel:
+        settings.dispatcharr.managed_team_channel_replaces_event_channel,
       cleanup_unused_logos: settings.dispatcharr.cleanup_unused_logos,
     })
   }
@@ -139,6 +141,8 @@ export function DispatcharrOutputSettings() {
         managed_team_channel_league_groups: dispatcharr.managed_team_channel_league_groups,
         managed_team_channel_exception_keywords:
           dispatcharr.managed_team_channel_exception_keywords,
+        managed_team_channel_replaces_event_channel:
+          dispatcharr.managed_team_channel_replaces_event_channel,
         cleanup_unused_logos: dispatcharr.cleanup_unused_logos,
       }
       if (dispatcharr.password) {
@@ -174,6 +178,25 @@ export function DispatcharrOutputSettings() {
             <p className="text-xs text-muted-foreground">
               These defaults apply to all groups unless overridden in individual group settings.
               Profile assignment is enforced on every EPG generation run.
+            </p>
+          </div>
+          <div className="space-y-2">
+            <Label className="text-sm font-medium">Event channels for these teams' games</Label>
+            <Select
+              value={dispatcharr.managed_team_channel_replaces_event_channel ? "skip" : "create"}
+              onChange={(e) => setDispatcharr({
+                ...dispatcharr,
+                managed_team_channel_replaces_event_channel: e.target.value === "skip",
+              })}
+              className="w-64"
+            >
+              <option value="create">Create as usual</option>
+              <option value="skip">Do not create</option>
+            </Select>
+            <p className="text-xs text-muted-foreground">
+              {dispatcharr.managed_team_channel_replaces_event_channel
+                ? "A game is on its team's channel only: no event channel is created when either team has a managed team channel, and an existing one is removed on the next run. The game's keyword channels go with it, so turn on exception keywords for team channels above to keep them."
+                : "A game of a team with a managed team channel is on both the team channel and its league's event channel."}
             </p>
           </div>
           {saveButton}
