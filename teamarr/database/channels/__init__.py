@@ -30,6 +30,7 @@ from .history import (
     cleanup_old_history,
     get_channel_history,
     log_channel_history,
+    purge_deleted_channels,
 )
 
 # Keywords operations
@@ -129,6 +130,7 @@ __all__ = [
     "log_channel_history",
     "get_channel_history",
     "cleanup_old_history",
+    "purge_deleted_channels",
     # Keywords
     "get_exception_keywords",
     "keyword_display_value",
