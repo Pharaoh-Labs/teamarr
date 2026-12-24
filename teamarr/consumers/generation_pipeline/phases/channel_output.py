@@ -53,8 +53,15 @@ def stage_xmltv_save(
     with context.db_factory() as conn:
         xmltv_contents = get_team_xmltv(conn) + get_group_xmltv(conn)
     output_path = context.settings.epg.epg_output_path
-    if not (xmltv_contents and output_path):
+    if not output_path:
         return
+    if not xmltv_contents and not Path(output_path).exists():
+        return
+    # With nothing to publish, an existing file is still rewritten, as an empty
+    # guide (#1350). Returning here left the previous run's file in place: on
+    # an install with no team channels, the run after the day's last channel
+    # was deleted had no content, so yesterday's channels and their programmes
+    # were served until the next event appeared.
 
     merged = merge_xmltv(
         xmltv_contents,
