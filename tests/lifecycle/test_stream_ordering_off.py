@@ -612,3 +612,135 @@ def test_the_bulk_scans_skip_deleted_channels_and_keep_their_order(db_conn):
     } == {1: [30, 10, 20]}
     assert sorted(get_active_dispatcharr_stream_ids(db_conn)) == [10, 20, 30]
     assert get_all_ordered_stream_ids(db_conn)[1] == get_ordered_stream_ids(db_conn, 1)
+
+
+# ---------------------------------------------------------------------------
+# Streams Teamarr did not add: removed by default, left when the setting says so
+# ---------------------------------------------------------------------------
+
+
+def _keep(conn) -> None:
+    from teamarr.database.settings import update_keep_unmanaged_streams
+
+    update_keep_unmanaged_streams(conn, True)
+    conn.commit()
+
+
+@pytest.mark.parametrize(
+    "remote, wanted, known, expected",
+    [
+        ([9, 3, 1], [1, 3], {1, 3}, [9, 3, 1]),  # 9 is somebody else's: it stays
+        ([9, 3, 1], [1, 3], {1, 3, 9}, [3, 1]),  # 9 is one Teamarr took off: it goes
+        ([9, 3], [1, 3], {1, 3}, [9, 3, 1]),  # a new stream still goes at the end
+        ([9], [], set(), [9]),  # a channel Teamarr wants nothing on keeps it
+        ([9, 3, 1], [1, 3], None, [3, 1]),  # not asked to keep: as before
+    ],
+)
+def test_streams_teamarr_has_no_row_for_keep_their_place(remote, wanted, known, expected):
+    assert keep_remote_order(remote, wanted, known) == expected
+
+
+def test_the_setting_is_read_only_with_ordering_off(db_conn):
+    from teamarr.database.channels.streams import keeps_unmanaged_streams, known_stream_ids
+
+    _keep(db_conn)
+    assert keeps_unmanaged_streams(db_conn) is False  # ordering is on
+    assert known_stream_ids(db_conn, 1) is None
+    _off(db_conn)
+    assert keeps_unmanaged_streams(db_conn) is True
+    update_stream_ordering_enabled(db_conn, True)
+    db_conn.commit()
+    assert keeps_unmanaged_streams(db_conn) is False
+
+
+class TestUnmanagedStreams:
+    def test_removed_by_default(self, db_factory, db_conn):
+        _seed_channel(db_conn, [456, 789])
+        _off(db_conn)
+        cm = _manager([789, 999, 456])
+        _run(db_factory, cm)
+        assert _pushed_streams(cm) == [[789, 456]]
+
+    def test_left_alone_with_the_setting_on(self, db_factory, db_conn):
+        _seed_channel(db_conn, [456, 789])
+        _off(db_conn)
+        _keep(db_conn)
+        cm = _manager([789, 999, 456])
+        result = _run(db_factory, cm)
+        assert _pushed_streams(cm) == []
+        assert result["membership_synced"] == 0
+
+    def test_a_new_stream_is_added_after_them(self, db_factory, db_conn):
+        _seed_channel(db_conn, [111, 456, 789])
+        _off(db_conn)
+        _keep(db_conn)
+        cm = _manager([999, 789, 456])
+        _run(db_factory, cm)
+        assert _pushed_streams(cm) == [[999, 789, 456, 111]]
+
+    def test_a_stream_teamarr_took_off_is_still_removed(self, db_factory, db_conn):
+        """It has a row, so it is Teamarr's and not somebody else's."""
+        _seed_channel(db_conn, [456, 789])
+        db_conn.execute(
+            "UPDATE managed_channel_streams SET removed_at = CURRENT_TIMESTAMP, "
+            "remove_reason = 'user_removed' WHERE dispatcharr_stream_id = 789"
+        )
+        db_conn.commit()
+        _off(db_conn)
+        _keep(db_conn)
+        cm = _manager([789, 999, 456])
+        _run(db_factory, cm)
+        assert _pushed_streams(cm) == [[999, 456]]
+
+    def test_with_ordering_on_the_setting_does_nothing(self, db_factory, db_conn):
+        _seed_channel(db_conn, [456, 789])
+        _keep(db_conn)
+        cm = _manager([789, 999, 456])
+        _run(db_factory, cm)
+        assert _pushed_streams(cm) == [[456, 789]]
+
+    def test_the_audit_and_reconciliation_do_not_report_them(self, db_factory, db_conn, caplog):
+        _seed_channel(db_conn, [456, 789])
+        _off(db_conn)
+        assert "MISMATCH" in _audit_log(db_factory, _manager([789, 999, 456]), caplog)
+        assert _stream_drift(db_conn, [789, 999, 456]) != []
+        caplog.clear()
+        _keep(db_conn)
+        assert "MISMATCH" not in _audit_log(db_factory, _manager([789, 999, 456]), caplog)
+        assert _stream_drift(db_conn, [789, 999, 456]) == []
+
+    def test_the_mid_run_add_keeps_them(self, db_conn):
+        service, cm, _ = _queued_add(db_conn, now_on_dispatcharr=[999, flush._on(1)])
+        _keep(db_conn)
+        service._flush_pending_stream_pushes(db_conn, StreamProcessResult())
+        assert _pushed_streams(cm) == [[999, flush._on(1), flush._new(1)]]
+
+    def test_team_channels_keep_them(self, db_factory, team):
+        good, bad = removed.GOOD, removed.BAD
+        with db_factory() as conn:
+            reconcile_team_streams(conn, [removed._membership(team, s) for s in (good, bad)])
+            _off(conn)
+        assert _team_pass(db_factory, [999, bad, good]) == [[bad, good]]
+        with db_factory() as conn:
+            _keep(conn)
+        assert _team_pass(db_factory, [999, bad, good]) == []
+        cm = removed._team_manager([999, bad, good])
+        exclusion.remove_team_stream(db_factory, cm, removed.TEAM, bad)
+        cm.update_channel.assert_called_once_with(removed.TEAM_DISP_ID, {"streams": [999, good]})
+
+
+def test_the_keep_setting_round_trips_through_the_api(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from teamarr.api.app import app
+    from teamarr.database.connection import init_db
+
+    path = tmp_path / "api.db"
+    init_db(path)
+    monkeypatch.setenv("DATABASE_PATH", str(path))
+    client = TestClient(app)
+    url = "/api/v1/settings/stream-ordering"
+    assert client.get(url).json()["keep_unmanaged_streams"] is False
+    body = {"rules": [], "keep_unmanaged_streams": True}
+    assert client.put(url, json=body).json()["keep_unmanaged_streams"] is True
+    assert client.put(url, json={"rules": []}).json()["keep_unmanaged_streams"] is True

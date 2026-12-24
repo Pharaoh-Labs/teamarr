@@ -542,6 +542,14 @@ def update_stream_ordering_enabled(conn: Connection, enabled: bool) -> bool:
     return False
 
 
+def update_keep_unmanaged_streams(conn: Connection, enabled: bool) -> bool:
+    """Set whether a stream Teamarr did not add stays on a channel (#1321)."""
+    if _apply(conn, "stream_ordering", {"keep_unmanaged_streams": bool(enabled)}):
+        logger.info("[STREAM_ORDER] keep_unmanaged_streams = %s", bool(enabled))
+        return True
+    return False
+
+
 def update_stream_ordering_pin_top_while_live(conn: Connection, enabled: bool) -> bool:
     """Set whether a live channel's #1 stream is pinned against scheduled runs (#1187)."""
     if _apply(conn, "stream_ordering", {"pin_top_stream_while_live": bool(enabled)}):

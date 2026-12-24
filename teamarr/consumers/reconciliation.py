@@ -460,6 +460,7 @@ class ChannelReconciler:
         # even when it ranks below the limit, so it must not read as drift.
         from teamarr.database.channels.streams import (
             keep_remote_order,
+            known_stream_ids,
             max_streams_per_channel,
             stream_ordering_enabled,
             with_live_pin,
@@ -541,7 +542,9 @@ class ChannelReconciler:
                     dispatcharr_stream_ids[0],
                 )
             if not ordering_on and db_stream_ids:
-                db_stream_ids = keep_remote_order(dispatcharr_stream_ids, db_stream_ids)
+                db_stream_ids = keep_remote_order(
+                    dispatcharr_stream_ids, db_stream_ids, known_stream_ids(conn, channel.id)
+                )
             if db_stream_ids and db_stream_ids != dispatcharr_stream_ids:
                 # An order-only difference on a LIVE channel is the #232 pin
                 # holding the watched stream at #1 against the DB's rule-truth

@@ -334,6 +334,7 @@ class StreamOrderingSettings:
     # (#1321): new streams go at the end, gone ones are removed, and the rules,
     # the live pin and the stream limit above do not apply.
     stream_ordering_enabled: bool = True
+    keep_unmanaged_streams: bool = False
 
 
 @dataclass

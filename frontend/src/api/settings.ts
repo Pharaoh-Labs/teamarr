@@ -244,6 +244,7 @@ export interface StreamOrderingSettings {
   max_streams_per_channel: number
   /** #1321: false = Teamarr keeps the order Dispatcharr holds and only adds and removes streams. */
   stream_ordering_enabled: boolean
+  keep_unmanaged_streams: boolean
 }
 
 export interface StreamOrderingSettingsUpdate {
@@ -254,6 +255,7 @@ export interface StreamOrderingSettingsUpdate {
   max_streams_per_channel?: number
   /** Omit to leave the ordering switch unchanged. */
   stream_ordering_enabled?: boolean
+  keep_unmanaged_streams?: boolean
 }
 
 export interface StreamOrderingScope {

@@ -139,6 +139,7 @@ def apply_stream_ordering(
     )
     from teamarr.database.channels.streams import (
         get_active_dispatcharr_stream_ids,
+        get_all_known_stream_ids,
         keep_remote_order,
         refresh_stream_stats_bulk,
     )
@@ -398,6 +399,8 @@ def apply_stream_ordering(
                 },
             )
             pushes: list[tuple[_OrderingPlan, list[int]]] = []
+            # Streams somebody else put on a channel stay when the setting says so.
+            known_by_channel = None if ordering_on else get_all_known_stream_ids(conn)
 
             for plan in plans:
                 channel = plan.channel
@@ -412,7 +415,11 @@ def apply_stream_ordering(
                     # on, nothing is sent and the next run looks again.
                     if plan.current_order is None:
                         continue
-                    merged = keep_remote_order(plan.current_order, ordered_ids)
+                    if known_by_channel is not None:
+                        known = known_by_channel.get(channel.id, set())
+                    else:
+                        known = None
+                    merged = keep_remote_order(plan.current_order, ordered_ids, known)
                     if merged == plan.current_order:
                         continue
                     reorder_result["membership_synced"] += 1
@@ -551,6 +558,7 @@ def run_stream_audit(
     from teamarr.consumers.lifecycle import is_channel_event_live, live_pin_enabled
     from teamarr.database.channels import get_all_managed_channels, get_all_ordered_stream_ids
     from teamarr.database.channels.streams import (
+        get_all_known_stream_ids,
         max_streams_per_channel,
         stream_ordering_enabled,
         with_live_pin,
@@ -576,6 +584,7 @@ def run_stream_audit(
         pin_enabled = live_pin_enabled(conn)
         # With ordering off (#1321) the order is Dispatcharr's; only membership is audited.
         ordering_on = stream_ordering_enabled(conn)
+        known_by_channel = get_all_known_stream_ids(conn)
         # With a stream limit (#1170) the live-pinned stream is on the channel
         # even when it ranks below; the unlimited lists say whether slot 1 is ours.
         limited = max_streams_per_channel(conn) > 0
@@ -611,6 +620,10 @@ def run_stream_audit(
                 continue
 
             d_stream_ids = list(d_channel.streams or ())
+            if known_by_channel is not None:
+                # Streams somebody else put there are not Teamarr's to compare.
+                known = known_by_channel.get(channel.id, set())
+                d_stream_ids = [sid for sid in d_stream_ids if sid in known]
             if (
                 unlimited_by_channel
                 and d_stream_ids

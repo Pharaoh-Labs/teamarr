@@ -812,7 +812,11 @@ class ChannelCreator(_LifecycleHost):
             get_managed_channel,
             get_ordered_stream_ids,
         )
-        from teamarr.database.channels.streams import keep_remote_order, stream_ordering_enabled
+        from teamarr.database.channels.streams import (
+            keep_remote_order,
+            known_stream_ids,
+            stream_ordering_enabled,
+        )
 
         channel = get_managed_channel(conn, channel_id)
         if not channel or channel.deleted_at:
@@ -867,7 +871,7 @@ class ChannelCreator(_LifecycleHost):
             if not ordering_on:
                 # Ordering off (#1321): the new streams go at the end of the
                 # order Dispatcharr holds; nothing already there moves.
-                ordered = keep_remote_order(remote, ordered)
+                ordered = keep_remote_order(remote, ordered, known_stream_ids(conn, channel.id))
 
         # Keep the feed viewers are watching in slot 1 during a live event.
         if live_pinned is not None and live_pinned in ordered:

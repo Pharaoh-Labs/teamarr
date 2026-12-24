@@ -1190,7 +1190,9 @@ def stream_ordering_enabled(conn: Connection) -> bool:
     return bool(row[0])
 
 
-def keep_remote_order(remote: Iterable[int], wanted: Iterable[int]) -> list[int]:
+def keep_remote_order(
+    remote: Iterable[int], wanted: Iterable[int], known: set[int] | None = None
+) -> list[int]:
     """The list to send when Teamarr must not order a channel (#1321).
 
     ``remote`` is what Dispatcharr holds, in its order; ``wanted`` is the set
@@ -1199,12 +1201,65 @@ def keep_remote_order(remote: Iterable[int], wanted: Iterable[int]) -> list[int]
     wanted stream Dispatcharr lacks goes at the end. When the two hold the
     same streams the result IS ``remote``, so a caller that pushes only on a
     difference never pushes for order alone.
+
+    ``known`` is every stream Teamarr has a row for on this channel, live or
+    removed, and is given only when streams Teamarr did not add are to stay
+    (:func:`keeps_unmanaged_streams`): a remote stream outside it was put
+    there by someone else and keeps its place. A stream Teamarr took off (a
+    closed slot, the user's Remove, a stream that is gone) has a row, so it is
+    still dropped. ``None`` drops every stream that is not wanted.
     """
     wanted = list(dict.fromkeys(wanted))
     wanted_set = set(wanted)
-    kept = [stream_id for stream_id in dict.fromkeys(remote) if stream_id in wanted_set]
+    kept = [
+        stream_id
+        for stream_id in dict.fromkeys(remote)
+        if stream_id in wanted_set or (known is not None and stream_id not in known)
+    ]
     kept_set = set(kept)
     return kept + [stream_id for stream_id in wanted if stream_id not in kept_set]
+
+
+def keeps_unmanaged_streams(conn: Connection) -> bool:
+    """Whether a stream Teamarr did not add stays on a channel (#1321).
+
+    Read only with ordering off: with it on Teamarr has no rank for a stream
+    it knows nothing about, so the list it sends is its own. Default False.
+    """
+    if stream_ordering_enabled(conn):
+        return False
+    try:
+        row = conn.execute("SELECT keep_unmanaged_streams FROM settings WHERE id = 1").fetchone()
+    except Exception:  # noqa: BLE001 - an unreadable setting keeps today's behaviour
+        return False
+    return bool(row and row[0])
+
+
+def known_stream_ids(conn: Connection, managed_channel_id: int) -> set[int] | None:
+    """`known` for :func:`keep_remote_order` on one event channel; None when
+    streams Teamarr did not add are removed."""
+    if not keeps_unmanaged_streams(conn):
+        return None
+    rows = conn.execute(
+        "SELECT DISTINCT dispatcharr_stream_id FROM managed_channel_streams "
+        "WHERE managed_channel_id = ?",
+        (managed_channel_id,),
+    ).fetchall()
+    return {row[0] for row in rows}
+
+
+def get_all_known_stream_ids(conn: Connection) -> dict[int, set[int]] | None:
+    """:func:`known_stream_ids` for every live channel in one scan."""
+    if not keeps_unmanaged_streams(conn):
+        return None
+    known: dict[int, set[int]] = {}
+    for row in conn.execute(
+        "SELECT mc.id, mcs.dispatcharr_stream_id FROM managed_channels mc "
+        "CROSS JOIN managed_channel_streams mcs ON mcs.managed_channel_id = mc.id "
+        "WHERE mc.deleted_at IS NULL"
+    ):
+        known.setdefault(row[0], set()).add(row[1])
+    return known
 
 
 def channel_for_stream_edit(channel_manager, channel_id: int, ordering_on: bool):

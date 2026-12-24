@@ -564,6 +564,8 @@ CREATE TABLE IF NOT EXISTS settings (
     -- the end of the order Dispatcharr holds and removes those that are gone;
     -- the rules, the live pin and the stream limit do not apply
     stream_ordering_enabled INTEGER DEFAULT 1,
+    -- With ordering off: 1 = a stream on a channel that Teamarr has no row for stays (#1321)
+    keep_unmanaged_streams INTEGER DEFAULT 0,
 
     -- Postponed Event Label
     -- When true, prepends "Postponed: " to channel name, EPG title, subtitle, and description

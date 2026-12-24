@@ -1191,6 +1191,7 @@ class TeamChannelManager:
         pushes: list[tuple[str, int, list[int]]] = []
         plans: list[tuple[dict, Any, list]] = []
         from teamarr.database.channels.streams import keep_remote_order, stream_ordering_enabled
+        from teamarr.database.managed_team_channel_streams import known_team_stream_ids
 
         with self._db_factory() as conn:
             # Ordering off (#1321): nothing is scored; each channel keeps the
@@ -1288,7 +1289,8 @@ class TeamChannelManager:
                 now = now_utc()
                 ordered = active_stream_ids(conn, team["id"], now)
                 if not ordering_on and channel_id in remote_order:
-                    ordered = keep_remote_order(remote_order[channel_id], ordered)
+                    known = known_team_stream_ids(conn, team["id"])
+                    ordered = keep_remote_order(remote_order[channel_id], ordered, known)
                 if channel_id in remote_order and ordered != remote_order[channel_id]:
                     pushes.append((team["team_name"], channel_id, ordered))
                 # The team's keyword channels (#1289): each carries its own
@@ -1299,7 +1301,11 @@ class TeamChannelManager:
                         conn, team["id"], now, exception_keyword=keyword_channel.exception_keyword
                     )
                     if not ordering_on and keyword_id in remote_order:
-                        ordered = keep_remote_order(remote_order[keyword_id], ordered)
+                        ordered = keep_remote_order(
+                            remote_order[keyword_id],
+                            ordered,
+                            known_team_stream_ids(conn, team["id"]),
+                        )
                     if keyword_id in remote_order and ordered != remote_order[keyword_id]:
                         pushes.append(
                             (

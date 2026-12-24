@@ -518,6 +518,13 @@ class StreamOrderingSettingsModel(BaseModel):
             "and the rules, the live pin and the stream limit do not apply."
         ),
     )
+    keep_unmanaged_streams: bool = Field(
+        False,
+        description=(
+            "Read only while stream_ordering_enabled is false (#1321). True = a stream "
+            "on a channel that Teamarr never put there is left where it is."
+        ),
+    )
 
 
 class StreamOrderingSettingsUpdate(BaseModel):
@@ -534,6 +541,9 @@ class StreamOrderingSettingsUpdate(BaseModel):
     )
     stream_ordering_enabled: bool | None = Field(
         None, description="Omit to leave the ordering switch unchanged"
+    )
+    keep_unmanaged_streams: bool | None = Field(
+        None, description="Omit to leave the setting unchanged"
     )
 
 

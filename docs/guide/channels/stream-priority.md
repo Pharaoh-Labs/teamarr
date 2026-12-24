@@ -209,7 +209,7 @@ What does not apply while it is off: re-ordering by the rules on this page (Glob
 Three things to know:
 
 - **Teamarr still decides which streams are on a channel.** A stream the other tool takes off a channel is added back, at the end, while it still matches the event. To keep a stream off, use **Remove** on the Dashboard.
-- **A stream on the channel that Teamarr did not put there is removed**, as it is with ordering on.
+- **A stream on the channel that Teamarr did not put there is removed**, as it is with ordering on, unless you switch on **Leave streams Teamarr did not add**. That setting is available only while ordering is off. With it on, a stream that you or another tool added to a channel stays where it is; a stream Teamarr itself took off a channel (a closed time slot, your Remove, a stream that no longer exists) is still removed if it reappears.
 - **A time-shared guide stream returns at the end** each time its slot opens.
 
 Teamarr reads the channel from Dispatcharr immediately before it sends a change to its streams. Dispatcharr accepts only a complete stream list, so a re-order made by the other tool in the moment between that read and the change is lost; the next change that tool makes stands.

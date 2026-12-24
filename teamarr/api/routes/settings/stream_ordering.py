@@ -212,6 +212,7 @@ def update_stream_ordering_settings(update: StreamOrderingSettingsUpdate):
     """
     from teamarr.database.settings import (
         get_stream_ordering_settings,
+        update_keep_unmanaged_streams,
         update_max_streams_per_channel,
         update_stream_ordering_enabled,
         update_stream_ordering_pin_top_while_live,
@@ -228,6 +229,8 @@ def update_stream_ordering_settings(update: StreamOrderingSettingsUpdate):
             update_max_streams_per_channel(conn, update.max_streams_per_channel)
         if update.stream_ordering_enabled is not None:
             update_stream_ordering_enabled(conn, update.stream_ordering_enabled)
+        if update.keep_unmanaged_streams is not None:
+            update_keep_unmanaged_streams(conn, update.keep_unmanaged_streams)
 
     # Return updated settings
     with get_db() as conn:
