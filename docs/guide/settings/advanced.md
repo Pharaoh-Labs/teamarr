@@ -110,6 +110,8 @@ Every generation run writes a summary row (counts, duration, status) plus one **
 
 Shrinking a window takes effect at the end of the next generation run. The purge works through the backlog in small committed batches, so it needs almost no spare disk space even when the first pass after an upgrade removes millions of rows. Short schedules (every 5–15 minutes) generally want a 1–3 day detail window.
 
+**Deleted channels** are kept for 90 days, so the Channels page can list them under Recently Deleted with their history, and are then removed together with their stream rows. This happens at the end of each run, in the same small batches. A channel that still exists is never removed.
+
 **Compact Database** rewrites the database file so space freed by pruning is returned to the filesystem — SQLite keeps freed pages inside the file otherwise, which is why cutting retention alone does not shrink the file on disk. The card shows the current size and how much is reclaimable. Compaction runs in the background, blocks generation until it finishes (a scheduled run that fires meanwhile is skipped, not failed), and needs free disk space roughly equal to the size the file will have *after* compaction (current size minus reclaimable) while it runs. If the volume does not have that much free, Compact refuses with a message instead of filling the disk — compacting is optional: space freed by pruning is reused by new rows either way, so the file simply stops growing.
 
 **Clear Run History** deletes every run and its detail rows immediately (all-time totals are preserved). Follow it with Compact Database to reclaim the space.
