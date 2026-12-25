@@ -128,6 +128,23 @@ export function EventGroupForm() {
   const createMutation = useCreateGroup()
   const canAutomate = (formData.name_match_enabled ?? true) || Boolean(formData.team_streams_enabled)
   const updateMutation = useUpdateGroup()
+  const streamingOnlySetting = formData.team_streams_enabled && (
+    <div className="ml-6 flex items-center gap-2">
+      <Switch
+        id="skip-streaming-only-team-feeds"
+        checked={formData.skip_streaming_only_team_feeds ?? false}
+        onCheckedChange={(checked) => setFormData({ ...formData, skip_streaming_only_team_feeds: checked })}
+      />
+      <div>
+        <Label htmlFor="skip-streaming-only-team-feeds" className="font-normal">
+          Skip team feeds for streaming-only games
+        </Label>
+        <p className="text-xs text-muted-foreground">
+          Skip team-name matches when ESPN lists streaming coverage and no TV coverage.
+        </p>
+      </div>
+    </div>
+  )
 
   // Test Patterns modal — bidirectional sync with form
   const currentPatterns = useMemo<Partial<PatternState>>(() => ({
@@ -199,6 +216,7 @@ export function EventGroupForm() {
         skip_builtin_filter: group.skip_builtin_filter,
         name_match_enabled: group.name_match_enabled,
         team_streams_enabled: group.team_streams_enabled,
+        skip_streaming_only_team_feeds: group.skip_streaming_only_team_feeds,
         epg_match_enabled: group.epg_match_enabled,
         managed: group.managed ?? false,
         // Team filtering
@@ -426,6 +444,7 @@ export function EventGroupForm() {
                     </p>
                   </div>
                 </div>
+                {streamingOnlySetting}
 
                 <div className="flex items-center gap-2">
                   <Switch
@@ -526,6 +545,7 @@ export function EventGroupForm() {
                   </p>
                 </div>
               </div>
+              {streamingOnlySetting}
 
               <div className="flex items-center gap-2">
                 <Switch

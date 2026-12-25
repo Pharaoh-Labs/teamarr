@@ -3567,6 +3567,7 @@ class TeamMatcher:
                 season_year=cached_data.get("season_year"),
                 neutral_site=bool(cached_data.get("neutral_site", False)),
                 broadcast_markets=cached_data.get("broadcast_markets") or {},
+                streaming_only_broadcast=cached_data.get("streaming_only_broadcast", False),
                 odds_data=cached_data.get("odds_data"),
                 game_recap=cached_data.get("game_recap", ""),
                 game_event_note=cached_data.get("game_event_note", ""),

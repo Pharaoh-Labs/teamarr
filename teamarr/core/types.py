@@ -191,6 +191,7 @@ class Event:
     # regional channels ('Brewers.TV', 'YES') that carry no HOME/AWAY term
     # (#343). broadcasts above keeps the flat name list for display.
     broadcast_markets: dict[str, str] = field(default_factory=dict)
+    streaming_only_broadcast: bool = False  # Explicit streaming coverage with no listed TV
 
     # Betting odds (from scoreboard API, usually same-day only)
     odds_data: dict | None = None

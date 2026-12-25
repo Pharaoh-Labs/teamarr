@@ -1130,6 +1130,7 @@ class ESPNProvider(
                 neutral_site=neutral_site,
                 time_tbd=time_tbd,
                 broadcast_markets=broadcast_markets,
+                streaming_only_broadcast=self._is_streaming_only(competition.get("geoBroadcasts")),
             )
         except Exception as e:
             logger.warning("[ESPN] Failed to parse event %s: %s", data.get("id", "unknown"), e)
@@ -1268,6 +1269,18 @@ class ESPNProvider(
             state=address.get("state"),
             country=address.get("country"),
         )
+
+    @staticmethod
+    def _is_streaming_only(geo_broadcasts: list[dict] | None) -> bool:
+        """Require explicit streaming coverage. Radio does not count as TV."""
+        kinds = set()
+        for entry in geo_broadcasts or []:
+            media_type = entry.get("type") if isinstance(entry, dict) else None
+            kind = media_type.get("shortName") if isinstance(media_type, dict) else None
+            if not isinstance(kind, str):
+                return False
+            kinds.add(kind.strip().casefold())
+        return "streaming" in kinds and kinds <= {"streaming", "radio"}
 
     @staticmethod
     def _parse_broadcast_markets(broadcasts_data: list) -> dict[str, str]:

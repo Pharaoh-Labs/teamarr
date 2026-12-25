@@ -859,6 +859,7 @@ CREATE TABLE IF NOT EXISTS event_epg_groups (
     bypass_filter_for_playoffs BOOLEAN,          -- NULL=use default, 0=disabled, 1=enabled (include all playoff and All-Star games)
     name_match_enabled BOOLEAN DEFAULT 1,        -- (ahow) Match streams whose name identifies a specific event (TEAM_VS_TEAM/EVENT_CARD/RACING) — the default matching type. DEFAULT 1 backfills existing sources on upgrade. One of three declared matching types alongside team_streams_enabled (Team) and epg_match_enabled (EPG).
     team_streams_enabled BOOLEAN DEFAULT 0,      -- Allow team-branded streams (e.g. "NHL | Toronto Maple Leafs") to match events
+    skip_streaming_only_team_feeds BOOLEAN NOT NULL DEFAULT 0,
     epg_match_enabled BOOLEAN DEFAULT 0,         -- (183.6) Use Dispatcharr EPG program data to match static-named linear streams (ESPN, NBA1) and time-window them. Requires a Dispatcharr build with /api/epg/programs/search/ (0.24.0+). No global switch — per-source opt-in (3lp1).
     auto_added_at TIMESTAMP,                     -- (#997) Set when source discovery added it on its own (a toggled league); NULL = the user pressed Add
     folder_id INTEGER,                           -- (#1110) Sources page folder; NULL = top level. Cosmetic, like sort_order.

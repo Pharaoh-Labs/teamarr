@@ -77,6 +77,7 @@ export interface EventGroup {
   skip_builtin_filter: boolean
   name_match_enabled: boolean
   team_streams_enabled: boolean
+  skip_streaming_only_team_feeds: boolean
   epg_match_enabled: boolean
   // Team filtering (canonical team selection, inherited by children)
   include_teams: TeamFilterEntry[] | null
@@ -161,6 +162,7 @@ export interface EventGroupCreate {
   skip_builtin_filter?: boolean
   name_match_enabled?: boolean
   team_streams_enabled?: boolean
+  skip_streaming_only_team_feeds?: boolean
   epg_match_enabled?: boolean
   managed?: boolean  // Automate (#1079): hand the source to Automation. Omitted = unchanged.
   // Team filtering (canonical team selection, inherited by children)

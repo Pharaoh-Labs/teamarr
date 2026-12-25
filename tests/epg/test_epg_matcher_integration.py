@@ -13,10 +13,16 @@ from unittest.mock import Mock
 
 import pytest
 
-from teamarr.consumers.matching.classifier import StreamCategory
+from teamarr.consumers.matching.classifier import ClassifiedStream, StreamCategory
 from teamarr.consumers.matching.epg_index import EPGProgramIndex
 from teamarr.consumers.matching.matcher import MatchedStreamResult, StreamMatcher
-from teamarr.consumers.matching.result import FailedReason, MatchMethod, MatchOutcome
+from teamarr.consumers.matching.normalizer import normalize_stream
+from teamarr.consumers.matching.result import (
+    ExcludedReason,
+    FailedReason,
+    MatchMethod,
+    MatchOutcome,
+)
 from teamarr.core.types import Event, EventStatus, Team
 from teamarr.dispatcharr.types import DispatcharrProgram
 from tests.fakes import make_stream_matcher, make_team_matcher
@@ -344,6 +350,36 @@ def test_reconcile_dedicated_epg_fills_when_name_empty():
     epg = [_epg_result()]
     out = m._reconcile_epg(name, epg, "espn")
     assert out == epg
+
+
+def test_streaming_only_setting_excludes_team_name_but_preserves_guide(brentford_arsenal):
+    index = EPGProgramIndex({"espn": [_prog()]})
+    matcher = _bare_matcher(index)
+    matcher._include_leagues = {brentford_arsenal.league}
+    event = replace(brentford_arsenal, streaming_only_broadcast=True)
+
+    def match(category, method, game=event):
+        outcome = MatchOutcome.matched(method, game, detected_league=game.league)
+        classified = ClassifiedStream(category=category, normalized=normalize_stream("Arsenal"))
+        return matcher._outcome_to_result(outcome, 100, "Arsenal", classified)
+
+    assert match(StreamCategory.TEAM_ONLY, MatchMethod.FUZZY).included
+    matcher._skip_streaming_only_team_feeds = True
+    excluded = match(StreamCategory.TEAM_ONLY, MatchMethod.FUZZY)
+    assert excluded.matched and not excluded.included
+    assert excluded.excluded_reason is ExcludedReason.STREAMING_ONLY_TEAM_FEED
+    assert match(StreamCategory.TEAM_VS_TEAM, MatchMethod.FUZZY).included
+    assert match(StreamCategory.TEAM_ONLY, MatchMethod.FUZZY, brentford_arsenal).included
+    guide_match = match(StreamCategory.TEAM_ONLY, MatchMethod.EPG)
+    assert guide_match.included
+    assert matcher._reconcile_epg([excluded], [guide_match], "espn") == [guide_match]
+    assert matcher._reconcile_epg([excluded], [], "espn") == [excluded]
+    another_game = replace(brentford_arsenal, id="another-game")
+    other_match = match(StreamCategory.TEAM_ONLY, MatchMethod.FUZZY, another_game)
+    assert matcher._reconcile_epg([excluded, other_match], [guide_match], "espn") == [
+        guide_match,
+        other_match,
+    ]
 
 
 # ============================================ racing fallback in _match_via_epg

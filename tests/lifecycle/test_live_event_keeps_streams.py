@@ -25,6 +25,7 @@ changed name on the zero-match path.
 """
 
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -119,6 +120,39 @@ def test_rotated_stream_stays_while_the_event_is_live(service):
     service.delete_managed_channel.assert_not_called()
     assert result.deleted == []
     assert result.streams_removed == []
+
+
+def test_streaming_only_skips_only_the_sources_team_name_membership(service):
+    channels = [
+        SimpleNamespace(**vars(_channel()), event_provider="espn"),
+        SimpleNamespace(**vars(_channel(cid=8, event_id=OTHER_EVENT)), event_provider="espn"),
+    ]
+    team_slot = SimpleNamespace(**vars(_slot()), match_type="team", match_method="fuzzy")
+    guide_slot = SimpleNamespace(
+        **vars(_slot(sid=SLOT_ID + 1)), match_type="team", match_method="epg"
+    )
+    foreign_slot = SimpleNamespace(
+        dispatcharr_stream_id=SLOT_ID + 2,
+        source_group_id=GROUP_ID + 1,
+        stream_name=TONIGHT,
+        match_type="team",
+        match_method="fuzzy",
+    )
+    _, remove, _ = _run_cleanup(
+        service,
+        channels=channels,
+        streams_by_channel={7: [team_slot, guide_slot, foreign_slot], 8: [team_slot]},
+        current_streams={SLOT_ID: {"name": TONIGHT}},
+        changed_only=True,
+        streaming_only_exclusions={
+            ("espn", EVENT, SLOT_ID),
+            ("espn", EVENT, SLOT_ID + 1),
+            ("espn", EVENT, SLOT_ID + 2),
+        },
+    )
+    remove.assert_called_once()
+    assert remove.call_args.args[1:] == (7, SLOT_ID)
+    service.delete_managed_channel.assert_not_called()
 
 
 def test_rotated_stream_is_detached_once_the_event_is_final(service):

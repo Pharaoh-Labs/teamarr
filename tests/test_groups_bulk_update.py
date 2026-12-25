@@ -31,6 +31,19 @@ def _get(gid: int) -> dict:
     return client.get(f"/api/v1/groups/{gid}").json()
 
 
+def test_streaming_only_team_feed_setting_is_per_source_and_defaults_off(isolated_db):
+    opted_in = _make_group("A", team_streams_enabled=True, skip_streaming_only_team_feeds=True)
+    default = _make_group("B", team_streams_enabled=True)
+    assert _get(opted_in)["skip_streaming_only_team_feeds"] is True
+    assert _get(default)["skip_streaming_only_team_feeds"] is False
+
+    response = client.put(
+        f"/api/v1/groups/{opted_in}", json={"skip_streaming_only_team_feeds": False}
+    )
+    assert response.status_code == 200, response.text
+    assert _get(opted_in)["skip_streaming_only_team_feeds"] is False
+
+
 class TestBulkRegex:
     def test_setting_a_pattern_also_enables_it_on_every_group(self, isolated_db):
         a, b = _make_group("A"), _make_group("B")

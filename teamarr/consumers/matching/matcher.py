@@ -418,6 +418,7 @@ class StreamMatcher:
         feed_away_terms: list[str] | None = None,
         name_match_enabled: bool = True,
         team_streams_enabled: bool = False,
+        skip_streaming_only_team_feeds: bool = False,
         tennis_majors_only: bool = False,
         epg_index: "EPGProgramIndex | None" = None,
         cache: StreamMatchCache | None = None,
@@ -522,6 +523,7 @@ class StreamMatcher:
         self._feed_away_terms = feed_away_terms
         self._name_match_enabled = name_match_enabled
         self._team_streams_enabled = team_streams_enabled
+        self._skip_streaming_only_team_feeds = skip_streaming_only_team_feeds
 
         # Initialize cache
         self._cache = cache or StreamMatchCache(db_factory)
@@ -1673,8 +1675,7 @@ class StreamMatcher:
           name found nothing (a static-named single-event stream).
         """
         epg_matched = [r for r in epg_results if r.matched]
-        name_matched = any(r.matched for r in name_results)
-        if not epg_matched and not name_matched:
+        if not epg_matched and not any(r.matched for r in name_results):
             # The stream will persist as a failure — say what the EPG pass
             # actually saw (#683) instead of the bare catch-all. Only rows
             # without a real failure/filter verdict are upgraded: a name-path
@@ -1702,11 +1703,30 @@ class StreamMatcher:
                 and not self._epg_index.programs_for(tvg_id)
             ):
                 self._mark_no_epg_channel(name_results, tvg_id)
-        if self._epg_index is not None and self._epg_index.is_linear(tvg_id):
-            return self._with_unbound(epg_matched if epg_matched else name_results, tvg_id)
-        if not name_matched and epg_matched:
-            return self._with_unbound(epg_matched, tvg_id)
-        return self._with_unbound(name_results, tvg_id)
+        if not epg_matched:
+            return self._with_unbound(name_results, tvg_id)
+
+        # An excluded team-name match leaves room for a guide match. Keep
+        # exclusions for cleanup when the guide doesn't cover that game.
+        streaming_exclusions = ExcludedReason.STREAMING_ONLY_TEAM_FEED
+        name_matched = any(
+            r.matched and r.excluded_reason is not streaming_exclusions for r in name_results
+        )
+        linear = self._epg_index is not None and self._epg_index.is_linear(tvg_id)
+        prefer_guide = linear or not name_matched
+        if self._skip_streaming_only_team_feeds:
+            guide_events = {
+                (r.event.provider, r.event.id): r for r in epg_matched if r.included and r.event
+            }
+            for i, result in enumerate(name_results):
+                if result.excluded_reason is not streaming_exclusions or result.event is None:
+                    continue
+                guide_match = guide_events.get((result.event.provider, result.event.id))
+                if prefer_guide and guide_match is None:
+                    epg_matched.append(result)
+                elif not prefer_guide and guide_match is not None:
+                    name_results[i] = guide_match
+        return self._with_unbound(epg_matched if prefer_guide else name_results, tvg_id)
 
     def _with_unbound(
         self, results: list[MatchedStreamResult], tvg_id: str
@@ -2329,6 +2349,7 @@ class StreamMatcher:
         # Determine inclusion
         included = False
         exclusion_reason = None
+        excluded_reason = outcome.excluded_reason
 
         if outcome.is_matched and outcome.event:
             # Check if league is in include list
@@ -2336,6 +2357,14 @@ class StreamMatcher:
                 # Check if event is final
                 if not self._include_final_events and is_event_final(outcome.event):
                     exclusion_reason = "event_final"
+                elif (
+                    self._skip_streaming_only_team_feeds
+                    and classified.category == StreamCategory.TEAM_ONLY
+                    and outcome.match_method != MatchMethod.EPG
+                    and outcome.event.streaming_only_broadcast
+                ):
+                    excluded_reason = ExcludedReason.STREAMING_ONLY_TEAM_FEED
+                    exclusion_reason = excluded_reason.value
                 else:
                     included = True
             else:
@@ -2365,7 +2394,7 @@ class StreamMatcher:
             # Preserve detailed reason enums from MatchOutcome
             failed_reason=outcome.failed_reason,
             filtered_reason=outcome.filtered_reason,
-            excluded_reason=outcome.excluded_reason,
+            excluded_reason=excluded_reason,
             detail=outcome.detail,
             feed_hint=classified.feed_hint,
             matched_side=outcome.matched_side,
