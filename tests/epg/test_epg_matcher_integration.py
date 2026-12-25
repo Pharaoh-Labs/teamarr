@@ -372,6 +372,8 @@ def test_streaming_only_setting_excludes_team_name_but_preserves_guide(brentford
     assert match(StreamCategory.TEAM_ONLY, MatchMethod.FUZZY, brentford_arsenal).included
     guide_match = match(StreamCategory.TEAM_ONLY, MatchMethod.EPG)
     assert guide_match.included
+    corrected = match(StreamCategory.TEAM_ONLY, MatchMethod.USER_CORRECTED)
+    assert corrected.included
     assert matcher._reconcile_epg([excluded], [guide_match], "espn") == [guide_match]
     assert matcher._reconcile_epg([excluded], [], "espn") == [excluded]
     another_game = replace(brentford_arsenal, id="another-game")

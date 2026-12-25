@@ -25,8 +25,7 @@ Channel numbering, channel groups, and channel profiles are *not* per-source set
 - **Enabled** — toggle the source on/off without deleting it. Disabled sources are skipped during generation.
 - **Matching types** — three independent toggles; at least one must be on (see [Matching Types](index#matching-types)):
   - **Stream name matching** — match streams whose names identify a specific event (`Bills vs Dolphins`).
-  - **Team matching** — team-branded streams (e.g. `NHL | Toronto Maple Leafs`) match every event that team plays in the lookahead window. Built-in stream filtering is bypassed for the whole source.
-    - **Skip team feeds for streaming-only games** is off by default. Turn it on for a source to skip team-name matches when ESPN lists streaming coverage and no TV coverage. Games with mixed or unknown coverage keep their team matches. Streams matched by event name or by the program guide still qualify.
+  - **Team matching** — team-branded streams (e.g. `NHL | Toronto Maple Leafs`) match every event that team plays in the lookahead window. Built-in stream filtering is bypassed for the whole source. Its sub-option **Skip team feeds for streaming-only games** is off by default. Turn it on for a source to skip team-name matches when ESPN lists streaming coverage and no TV coverage. Games with mixed or unknown coverage keep their team matches. Streams matched by event name or by program guide still qualify, and so does a match you corrected yourself.
   - **EPG matching** — static linear channels (`ESPN`, `NBA1`) match events via Dispatcharr's program guide and are time-shared across event channels. Built-in filtering is bypassed. See [EPG Program Matching](../matching/program-matching).
 
 ## Subscription Override

@@ -493,7 +493,8 @@ def ensure_channel_source_group(
         active = enabled and dp_id in wanted
         conn.execute(
             "UPDATE event_epg_groups SET enabled = ?, epg_match_enabled = 1, "
-            "skip_builtin_filter = 1, team_streams_enabled = 0, name_match_enabled = 0 "
+            "skip_builtin_filter = 1, team_streams_enabled = 0, "
+            "skip_streaming_only_team_feeds = 0, name_match_enabled = 0 "
             "WHERE id = ?",
             (int(active), gid),
         )
@@ -693,8 +694,8 @@ def create_group(
             custom_regex_league, custom_regex_league_enabled,
             custom_regex_fighters, custom_regex_fighters_enabled,
             custom_regex_event_name, custom_regex_event_name_enabled,
-            skip_builtin_filter, name_match_enabled, team_streams_enabled, epg_match_enabled,
-            is_channel_source, skip_streaming_only_team_feeds,
+            skip_builtin_filter, name_match_enabled, team_streams_enabled, skip_streaming_only_team_feeds,
+            epg_match_enabled, is_channel_source,
             include_teams, exclude_teams, team_filter_mode, bypass_filter_for_playoffs,
             channel_sort_order, overlap_handling, enabled,
             subscription_leagues, subscription_soccer_mode, subscription_soccer_followed_teams
@@ -739,9 +740,9 @@ def create_group(
             int(skip_builtin_filter),
             int(name_match_enabled),
             int(team_streams_enabled),
+            int(skip_streaming_only_team_feeds),
             int(epg_match_enabled),
             int(is_channel_source),
-            int(skip_streaming_only_team_feeds),
             json.dumps(include_teams) if include_teams else None,
             json.dumps(exclude_teams) if exclude_teams else None,
             team_filter_mode,
