@@ -17,14 +17,19 @@ A read-only strip across the top shows system health at a glance:
 | Item | Shows |
 |------|-------|
 | **Dispatcharr** | Connection state — Connected (green), Disconnected (amber), Error (red, hover for the message), or Not configured |
-| **Last generated** | When the last run finished (relative time) and its duration, color-coded by staleness: green under a day, amber 1–3 days, red over 3 days or failed. Shows *Generating…* with a spinner during an active run, and a muted "Never generated" before the first run |
+| **Last successful generation** | When the last successful run finished, how long ago that was, and how long it took. If scheduling is off, the icon turns amber one day after the run and red after three days. Shows **None recorded** if the retained history has no successful run. |
+| **Last attempt** | The outcome and time of a failed or canceled run, and how long ago it happened. This appears if the attempt is newer than the last success or no success is recorded. |
+| **Next scheduled run** | The next run time in your display time zone. Shows **Manual only** if scheduling is off in settings or through `SCHEDULER=off`. Shows **Schedule unavailable** if scheduling is on but the scheduler cannot give a next run time. |
 | **Managed channels** | Active Teamarr channel count recorded by the last generation run |
 | **Matched** | Overall stream match rate, color-coded (only shown when match data exists) |
 | **Media servers** | Appears only when a configured Emby, Jellyfin, Channels DVR, or Plex server has failed its post-generation refresh on three or more consecutive runs. Hover for the server, failure count, and last error. A single miss stays quiet — this catches a server that has quietly stopped refreshing (a moved host, an expired key) |
 | **EPG URL** | The XMLTV URL with a one-click **Copy** button — this is where you grab the URL for Dispatcharr |
 
 {: .note }
-During a generation run, the channel and match-rate values show a spinner until fresh numbers land.
+Teamarr warns you when two scheduled start times pass without another run.
+It counts from the most recent finished attempt in retained history and waits one extra minute.
+The warning stays hidden during a run or when scheduling is off.
+During a run, **Generating…** appears, and the channel and match-rate values show a spinner.
 
 ## Getting Started
 
@@ -40,7 +45,7 @@ A table of recent full-pipeline runs (matching, channels, and EPG). Five show by
 
 | Column | Description |
 |--------|-------------|
-| **Status** | Completed, partial, failed, cancelled, or running (spinner) |
+| **Status** | Completed, failed, canceled, or running (spinner) |
 | **Time** | When the run started |
 | **Processed** | What was processed in the run |
 | **Programmes** | Total programmes generated. Hover for the Events / Pregame / Postgame / Idle breakdown |

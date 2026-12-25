@@ -55,7 +55,11 @@ export function Dashboard() {
       </div>
 
       {/* Status strip — at-a-glance system health */}
-      <StatusStrip lastRun={runs[0]} mediaServers={stats?.media_server_health} />
+      <StatusStrip
+        lastRun={runs[0]}
+        generation={stats?.generation_health}
+        mediaServers={stats?.media_server_health}
+      />
 
       {/* Getting Started (#818) — renders only while the install is still
           setting up; hides itself once a run has created a channel. */}

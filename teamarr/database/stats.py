@@ -1083,6 +1083,44 @@ def get_last_run_kpis(conn: Connection) -> dict | None:
     }
 
 
+def get_generation_outcomes(conn: Connection) -> tuple[dict | None, dict | None]:
+    """Return the last finished full run and last success, independent of history limits."""
+    rows = conn.execute("""
+        WITH latest AS (
+            SELECT id, status, started_at, completed_at, duration_ms
+            FROM processing_runs
+            WHERE run_type = 'full_epg' AND status IN ('completed', 'failed', 'cancelled')
+            ORDER BY id DESC LIMIT 1
+        ),
+        previous_success AS (
+            SELECT id, status, started_at, completed_at, duration_ms
+            FROM processing_runs
+            WHERE run_type = 'full_epg' AND status = 'completed'
+              AND id < (SELECT id FROM latest WHERE status <> 'completed')
+            ORDER BY id DESC LIMIT 1
+        )
+        SELECT * FROM latest
+        UNION ALL
+        SELECT * FROM previous_success
+        ORDER BY id DESC
+        """).fetchall()
+    if not rows:
+        return None, None
+
+    outcomes = [
+        {
+            "status": row["status"],
+            "finished_at": parse_db_timestamp(row["completed_at"] or row["started_at"]),
+            "duration_ms": row["duration_ms"],
+        }
+        for row in rows
+    ]
+    last = outcomes[0]
+    if last["status"] == "completed":
+        return last, last
+    return last, outcomes[1] if len(outcomes) > 1 else None
+
+
 def get_epg_analysis_stats(conn: Connection) -> dict | None:
     """Get programme counts from the latest full_epg run.
 
