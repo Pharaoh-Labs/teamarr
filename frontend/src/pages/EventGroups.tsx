@@ -1361,6 +1361,11 @@ export function EventGroups() {
                           {stream.matched ? (
                             <div className="text-sm">
                               <div className="font-medium">{stream.event_name}</div>
+                              {stream.exclusion_reason === "streaming_only_team_feed" && (
+                                <div className="text-xs text-muted-foreground">
+                                  Team feed skipped for a streaming-only game
+                                </div>
+                              )}
                               {stream.start_time && (
                                 <div className="text-muted-foreground text-xs">
                                   {formatDateTime(stream.start_time)}

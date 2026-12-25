@@ -24,6 +24,7 @@ from teamarr.consumers.enforcement import (
     KeywordOrderingEnforcer,
 )
 from teamarr.consumers.event_epg import EventEPGGenerator
+from teamarr.consumers.matching.result import ExcludedReason
 from teamarr.core import Event
 from teamarr.database.groups import (
     EventEPGGroup,
@@ -956,6 +957,11 @@ class EventGroupProcessor(
                 current_streams=current_streams,
                 filtered_out=filtered_out,
                 event_states=self._event_states(),
+                streaming_only_exclusions={
+                    (r.event.provider, str(r.event.id), r.stream_id)
+                    for r in match_result.results
+                    if r.excluded_reason is ExcludedReason.STREAMING_ONLY_TEAM_FEED and r.event
+                },
             )
             _mark("channels")
             result.channels_created = len(lifecycle_result.created)
@@ -1057,6 +1063,7 @@ class EventGroupProcessor(
         current_streams: dict[int, dict] | None = None,
         filtered_out: dict[int, str] | None = None,
         event_states: dict[str, str] | None = None,
+        streaming_only_exclusions: set[tuple[str, str, int]] | None = None,
     ) -> StreamProcessResult:
         """Create/update channels via ChannelLifecycleService.
 
@@ -1167,6 +1174,7 @@ class EventGroupProcessor(
                     changed_only=not matched_streams,
                     filtered_out=filtered_out,
                     event_states=event_states,
+                    streaming_only_exclusions=streaming_only_exclusions,
                 )
                 combined_result.merge(cleanup_result)
                 if cleanup_result.deleted:

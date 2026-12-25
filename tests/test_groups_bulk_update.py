@@ -6,6 +6,8 @@ it on for every selected source, clearing it switches it off. Fields the
 request does not mention are left exactly as they were.
 """
 
+import sqlite3
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -29,6 +31,47 @@ def _make_group(name: str, **extra) -> int:
 
 def _get(gid: int) -> dict:
     return client.get(f"/api/v1/groups/{gid}").json()
+
+
+def test_streaming_only_team_feed_setting_is_per_source_and_defaults_off(isolated_db):
+    opted_in = _make_group("A", team_streams_enabled=True, skip_streaming_only_team_feeds=True)
+    default = _make_group("B", team_streams_enabled=True)
+    assert _get(opted_in)["skip_streaming_only_team_feeds"] is True
+    assert _get(default)["skip_streaming_only_team_feeds"] is False
+
+    response = client.put(
+        f"/api/v1/groups/{opted_in}", json={"skip_streaming_only_team_feeds": False}
+    )
+    assert response.status_code == 200, response.text
+    assert _get(opted_in)["skip_streaming_only_team_feeds"] is False
+
+
+def test_an_existing_database_gains_the_streaming_only_column_on_startup(tmp_path):
+    """Upgrade path: reconciliation adds the column to a database from before it."""
+    path = tmp_path / "old.db"
+    init_db(path)
+    conn = sqlite3.connect(path)
+    conn.execute("ALTER TABLE event_epg_groups DROP COLUMN skip_streaming_only_team_feeds")
+    conn.commit()
+    conn.close()
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setenv("DATABASE_PATH", str(path))
+    try:
+        init_db(path)
+        group_id = _make_group("A", skip_streaming_only_team_feeds=True)
+        assert _get(group_id)["skip_streaming_only_team_feeds"] is True
+    finally:
+        monkeypatch.undo()
+    conn = sqlite3.connect(path)
+    try:
+        (notnull, default) = conn.execute(
+            "SELECT [notnull], dflt_value FROM pragma_table_info('event_epg_groups') "
+            "WHERE name = 'skip_streaming_only_team_feeds'"
+        ).fetchone()
+        assert (notnull, default) == (1, "0")
+    finally:
+        conn.close()
 
 
 class TestBulkRegex:

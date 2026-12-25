@@ -50,6 +50,7 @@ def event_to_dict(event: Event) -> dict:
         "neutral_site": event.neutral_site,
         "time_tbd": event.time_tbd,
         "broadcast_markets": event.broadcast_markets,
+        "streaming_only_broadcast": event.streaming_only_broadcast,
         # Editorial/context copy — the has_recap/has_preview/has_event_note/
         # has_match_note conditions and their template vars read these; a
         # cache hit must not silently drop them (#363, #365).
@@ -198,6 +199,7 @@ def dict_to_event(data: dict) -> Event:
         neutral_site=bool(data.get("neutral_site", False)),
         time_tbd=bool(data.get("time_tbd", False)),
         broadcast_markets=data.get("broadcast_markets") or {},
+        streaming_only_broadcast=data.get("streaming_only_broadcast", False),
         # Editorial/context copy (#363, #365) — absent in pre-upgrade cache
         # entries, so default to empty.
         game_recap=data.get("game_recap", ""),

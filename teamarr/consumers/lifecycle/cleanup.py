@@ -504,6 +504,7 @@ class ChannelCleanup(_LifecycleHost):
         changed_only: bool = False,
         filtered_out: dict[int, str] | None = None,
         event_states: dict[str, str] | None = None,
+        streaming_only_exclusions: set[tuple[str, str, int]] | None = None,
     ) -> StreamProcessResult:
         """Clean up channels for streams that no longer exist, changed content, or rotated events.
 
@@ -552,6 +553,8 @@ class ChannelCleanup(_LifecycleHost):
                 streams for tomorrow while tonight's game is still on renames
                 the stream, but the stream keeps carrying tonight's game until
                 it ends. Detachment happens on the first run after the event.
+            streaming_only_exclusions: Explicit (provider, event id, stream id)
+                exclusions from this source's team-name matching.
 
         Returns:
             StreamProcessResult with deleted channels and errors
@@ -571,6 +574,7 @@ class ChannelCleanup(_LifecycleHost):
         current_ids_set = set(current_streams.keys())
         filtered_out = filtered_out or {}
         event_states = event_states or {}
+        streaming_only_exclusions = streaming_only_exclusions or set()
         now = datetime.now(UTC)
 
         # Reverse index: stream_id → event_ids (from current match results).
@@ -636,8 +640,8 @@ class ChannelCleanup(_LifecycleHost):
                     streams = members.get(channel.id, [])
                     emptied_by_user = bool(user_removed.get(channel.id))
 
-                    # A live event holds on to its streams (#1174): nothing
-                    # below detaches from a channel whose event is in progress.
+                    # A live event holds on to its streams (#1174) unless an
+                    # explicit user decision excludes one.
                     live = self._event_in_progress(channel, event_states, now)
 
                     if not streams:
@@ -686,6 +690,19 @@ class ChannelCleanup(_LifecycleHost):
                                     "new_name": getattr(s, "stream_name", None),
                                     "reason": "user_skipped",
                                 }
+                            )
+                            continue
+                        if (
+                            streaming_only_exclusions
+                            and (channel.event_provider, channel_event_id, stream_id)
+                            in streaming_only_exclusions
+                            and s.source_group_id == group_id
+                            and s.match_type == "team"
+                            and s.match_method != "epg"
+                        ):
+                            # An explicit source rule, even on a zero-match run.
+                            changed_streams.append(
+                                {"stream": s, "reason": "streaming_only_team_feed"}
                             )
                             continue
                         verdict, payload = self._stream_verdict(
@@ -770,6 +787,8 @@ class ChannelCleanup(_LifecycleHost):
                         ]
                         filtered = [c for c in changed_streams if c.get("reason") == "filtered"]
                         skipped = [c for c in changed_streams if c.get("reason") == "user_skipped"]
+                        if any(c["reason"] == "streaming_only_team_feed" for c in changed_streams):
+                            reasons.append("team feeds skipped for a streaming-only game")
                         if skipped:
                             reasons.append(f"{len(skipped)} marked no event")
                         if rotated:
@@ -836,6 +855,8 @@ class ChannelCleanup(_LifecycleHost):
                                     notes = f"Stream {stream_id} rotated to different event"
                                 elif reason == "user_skipped":
                                     notes = f"Stream {stream_id} marked 'no event' by the user"
+                                elif reason == "streaming_only_team_feed":
+                                    notes = f"Team stream {stream_id} skipped: streaming-only game"
                                 elif reason == "filtered":
                                     notes = (
                                         f"Stream {stream_id} filtered out: {changed['new_name']}"  # noqa: E501

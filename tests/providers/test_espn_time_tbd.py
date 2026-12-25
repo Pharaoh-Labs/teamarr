@@ -64,6 +64,31 @@ def test_scoreboard_time_valid_sets_time_tbd(time_valid, tbd):
     assert event.time_tbd is tbd
 
 
+@pytest.mark.parametrize(
+    ("types", "streaming_only"),
+    [
+        (["Streaming"], True),
+        (["Streaming", "Radio"], True),
+        (["TV"], False),
+        (["Streaming", "TV"], False),
+        (["Streaming", None], False),
+        ([], False),
+    ],
+)
+def test_scoreboard_streaming_only_broadcast_survives_cache(types, streaming_only):
+    data = _scoreboard_event(True)
+    data["competitions"][0]["geoBroadcasts"] = [
+        {"type": {"shortName": kind}} if kind else {} for kind in types
+    ]
+    event = ESPNProvider(client=MagicMock())._parse_event(data, "college-football")
+    assert event is not None
+    assert event.streaming_only_broadcast is streaming_only
+    cached = event_to_dict(event)
+    assert dict_to_event(cached).streaming_only_broadcast is streaming_only
+    del cached["streaming_only_broadcast"]
+    assert dict_to_event(cached).streaming_only_broadcast is False
+
+
 def test_summary_reads_the_header_level_flag():
     """The summary endpoint carries the flag on the header, not the competition."""
     provider = ESPNProvider(client=MagicMock())

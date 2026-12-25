@@ -206,6 +206,7 @@ class ExcludedReason(Enum):
 
     # Matcher-level exclusions (during matching phase, after successful match)
     LEAGUE_NOT_INCLUDED = "league_not_included"  # Matched but league not in group's leagues[]
+    STREAMING_ONLY_TEAM_FEED = "streaming_only_team_feed"
 
     # Lifecycle-level exclusions (after matching, during channel creation)
     EVENT_FINAL = "event_final"  # Event status is final
@@ -513,6 +514,7 @@ METHOD_DISPLAY: dict[MatchMethod | None, str] = {
 
 EXCLUDED_DISPLAY: dict[ExcludedReason | None, str] = {
     ExcludedReason.LEAGUE_NOT_INCLUDED: "League not in group",
+    ExcludedReason.STREAMING_ONLY_TEAM_FEED: "Team feed skipped for a streaming-only game",
     ExcludedReason.EVENT_FINAL: "Event is final",
     ExcludedReason.EVENT_PAST: "Event already ended",
     ExcludedReason.BEFORE_WINDOW: "Before create window",

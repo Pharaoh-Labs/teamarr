@@ -127,6 +127,7 @@ class GroupCreate(BaseModel):
     skip_builtin_filter: bool = False
     name_match_enabled: bool = True
     team_streams_enabled: bool = False
+    skip_streaming_only_team_feeds: bool = False
     epg_match_enabled: bool = False
     # Team filtering (canonical team selection)
     include_teams: list[TeamFilterEntry] | None = None
@@ -185,6 +186,7 @@ class GroupUpdate(BaseModel):
     skip_builtin_filter: bool | None = None
     name_match_enabled: bool | None = None
     team_streams_enabled: bool | None = None
+    skip_streaming_only_team_feeds: bool | None = None
     epg_match_enabled: bool | None = None
     # Team filtering (canonical team selection)
     include_teams: list[TeamFilterEntry] | None = None
@@ -286,6 +288,7 @@ class GroupResponse(BaseModel):
     skip_builtin_filter: bool = False
     name_match_enabled: bool = True
     team_streams_enabled: bool = False
+    skip_streaming_only_team_feeds: bool = False
     epg_match_enabled: bool = False
     # Team filtering (canonical team selection, inherited by children)
     include_teams: list[TeamFilterEntry] | None = None
@@ -773,6 +776,7 @@ def list_groups(
                 skip_builtin_filter=g.skip_builtin_filter,
                 name_match_enabled=g.name_match_enabled,
                 team_streams_enabled=g.team_streams_enabled,
+                skip_streaming_only_team_feeds=g.skip_streaming_only_team_feeds,
                 epg_match_enabled=g.epg_match_enabled,
                 include_teams=[TeamFilterEntry(**t) for t in g.include_teams]
                 if g.include_teams
@@ -891,6 +895,7 @@ def create_group(request: GroupCreate):
             skip_builtin_filter=request.skip_builtin_filter,
             name_match_enabled=request.name_match_enabled,
             team_streams_enabled=request.team_streams_enabled,
+            skip_streaming_only_team_feeds=request.skip_streaming_only_team_feeds,
             epg_match_enabled=request.epg_match_enabled,
             include_teams=[t.model_dump() for t in request.include_teams]
             if request.include_teams is not None
@@ -963,6 +968,7 @@ def create_group(request: GroupCreate):
         skip_builtin_filter=group.skip_builtin_filter,
         name_match_enabled=group.name_match_enabled,
         team_streams_enabled=group.team_streams_enabled,
+        skip_streaming_only_team_feeds=group.skip_streaming_only_team_feeds,
         epg_match_enabled=group.epg_match_enabled,
         include_teams=[TeamFilterEntry(**t) for t in group.include_teams]
         if group.include_teams
@@ -1415,6 +1421,7 @@ def get_group_by_id(group_id: int):
         skip_builtin_filter=group.skip_builtin_filter,
         name_match_enabled=group.name_match_enabled,
         team_streams_enabled=group.team_streams_enabled,
+        skip_streaming_only_team_feeds=group.skip_streaming_only_team_feeds,
         epg_match_enabled=group.epg_match_enabled,
         include_teams=[TeamFilterEntry(**t) for t in group.include_teams]
         if group.include_teams
@@ -1560,6 +1567,7 @@ def update_group_by_id(group_id: int, request: GroupUpdate):
                 skip_builtin_filter=request.skip_builtin_filter,
                 name_match_enabled=request.name_match_enabled,
                 team_streams_enabled=request.team_streams_enabled,
+                skip_streaming_only_team_feeds=request.skip_streaming_only_team_feeds,
                 epg_match_enabled=request.epg_match_enabled,
                 include_teams=[t.model_dump() for t in request.include_teams]
                 if request.include_teams is not None
@@ -1669,6 +1677,7 @@ def update_group_by_id(group_id: int, request: GroupUpdate):
         skip_builtin_filter=group.skip_builtin_filter,
         name_match_enabled=group.name_match_enabled,
         team_streams_enabled=group.team_streams_enabled,
+        skip_streaming_only_team_feeds=group.skip_streaming_only_team_feeds,
         epg_match_enabled=group.epg_match_enabled,
         include_teams=[TeamFilterEntry(**t) for t in group.include_teams]
         if group.include_teams
