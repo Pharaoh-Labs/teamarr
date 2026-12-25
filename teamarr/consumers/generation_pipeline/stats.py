@@ -33,7 +33,7 @@ def run_cleanup_tasks(
     """Run all post-generation cleanup: history, old runs, unused logos."""
     from teamarr.database.channels import cleanup_old_history, get_reconciliation_settings
 
-    results: dict = {"history": {}, "runs": {}, "logos": {}}
+    results: dict = {"history": {}, "channels": {}, "runs": {}, "logos": {}}
 
     # History cleanup
     try:
@@ -47,6 +47,28 @@ def run_cleanup_tasks(
     except Exception as e:
         logger.warning("[CLEANUP] History cleanup failed: %s", e)
         results["history"] = {"error": str(e)}
+
+    # Deleted channels (#1392): kept as long as their history, then removed
+    # with their stream rows. Its own step: a failure here must not hide the
+    # history result, and the purge commits per batch.
+    try:
+        from teamarr.database.channels import purge_deleted_channels
+
+        with db_factory() as conn:
+            retention_days = get_reconciliation_settings(conn).get(
+                "channel_history_retention_days", 90
+            )
+            channels_purged = purge_deleted_channels(conn, retention_days)
+            results["channels"] = {"purged_count": channels_purged}
+            if channels_purged > 0:
+                logger.info(
+                    "[CLEANUP] Removed %d channel(s) deleted more than %d day(s) ago",
+                    channels_purged,
+                    retention_days,
+                )
+    except Exception as e:
+        logger.warning("[CLEANUP] Deleted-channel purge failed: %s", e)
+        results["channels"] = {"error": str(e)}
 
     # Run history (#906): per-stream detail rows on a short window, the run
     # rows themselves on a longer one. Both configurable (Settings → Advanced).

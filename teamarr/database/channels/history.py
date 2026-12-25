@@ -95,3 +95,47 @@ def cleanup_old_history(conn: Connection, retention_days: int = 90) -> int:
             retention_days,
         )
     return cursor.rowcount
+
+
+# Channels per committed batch. Each takes its stream and history rows with it
+# (ON DELETE CASCADE), about six stream rows a channel on a real install.
+_PURGE_CHANNEL_BATCH = 500
+
+
+def purge_deleted_channels(conn: Connection, retention_days: int = 90) -> int:
+    """Delete channels that were deleted more than ``retention_days`` ago (#1392).
+
+    A deleted channel is a row with ``deleted_at`` set, kept with every stream
+    row it ever had so the Channels page can list it and its history. Nothing
+    removed them: after eleven months one install held 29,344 deleted channels
+    and 181,028 stream rows, 161 MiB of a 788 MiB database, against 84 stream
+    rows on channels that still existed.
+
+    The window is the channel history retention: the history is the only
+    thing left to read on a deleted channel, so the channel goes when its last
+    history row would. Stream and history rows go with it by cascade, which
+    needs ``PRAGMA foreign_keys`` on (every application connection has it).
+    A channel that still exists is never touched, whatever its age.
+
+    Committed per batch like the run-detail purge: the first pass after an
+    upgrade is the whole backlog, and one transaction over it would write all
+    of it to the WAL. Never call with uncommitted work on ``conn``.
+
+    Returns:
+        Number of channels deleted.
+    """
+    cutoff = f"-{max(int(retention_days), 1)} days"
+    deleted = 0
+    while True:
+        cursor = conn.execute(
+            """DELETE FROM managed_channels WHERE id IN (
+                   SELECT id FROM managed_channels
+                   WHERE deleted_at IS NOT NULL AND deleted_at < datetime('now', ?)
+                   LIMIT ?)""",
+            (cutoff, _PURGE_CHANNEL_BATCH),
+        )
+        conn.commit()
+        deleted += cursor.rowcount
+        if cursor.rowcount < _PURGE_CHANNEL_BATCH:
+            break
+    return deleted
