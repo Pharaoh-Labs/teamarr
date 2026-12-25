@@ -265,10 +265,8 @@ def _delete_long_missing(conn: Any, policy: SourceLifecyclePolicy) -> int:
     ).fetchall()
     for row in rows:
         seen = parse_db_timestamp(row["source_last_seen"])
-        if seen is None:
-            continue
-        missing_for = (now - seen).total_seconds() / 86400
-        if missing_for < days:
+        deadline = policy.missing_removal_deadline(seen)
+        if deadline is None or now < deadline:
             continue
         delete_group(conn, row["id"])
         dismiss_candidate_for_source(conn, row["id"])
@@ -276,6 +274,6 @@ def _delete_long_missing(conn: Any, policy: SourceLifecyclePolicy) -> int:
         logger.info(
             "[STALE_GROUPS] Deleted source %r: group missing from Dispatcharr for %d days",
             row["name"],
-            int(missing_for),
+            days + (now - deadline).days,
         )
     return removed

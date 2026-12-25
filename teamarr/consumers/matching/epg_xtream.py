@@ -25,6 +25,7 @@ import re
 import time
 import xml.etree.ElementTree as ET
 from collections import OrderedDict
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from sys import getsizeof
@@ -227,6 +228,7 @@ def fetch_xtream_programs(
     ttl_seconds: int = 6 * 3600,
     timeout: float = 60.0,
     parse_cache: XtreamParseCache | None = None,
+    on_read: Callable[[bool], None] | None = None,
 ) -> dict[str, list[DispatcharrProgram]]:
     """Fetch (cached) a provider's xmltv.php and parse it for wanted streams.
 
@@ -244,6 +246,7 @@ def fetch_xtream_programs(
     cache_file = _cache_dir() / f"xtream_{safe}.xml"
 
     fresh = cache_file.exists() and (time.time() - cache_file.stat().st_mtime) < ttl_seconds
+    download_ok = True
     if not fresh:
         try:
             tmp = cache_file.with_suffix(".xml.tmp")
@@ -260,8 +263,11 @@ def fetch_xtream_programs(
                 cache_file.stat().st_size,
             )
         except (httpx.HTTPError, OSError) as e:
+            download_ok = False
             logger.warning("[XTREAM-EPG] fetch failed for %s: %s", url.split("?")[0], e)
             if not cache_file.exists():
+                if on_read:
+                    on_read(False)
                 return {}
             # fall through and use the stale cache if we have one
 
@@ -290,7 +296,11 @@ def fetch_xtream_programs(
             len(wanted_tvg_ids),
             sum(len(v) for v in result.values()),
         )
+        if on_read:
+            on_read(download_ok)
         return result
     except (ET.ParseError, OSError) as e:
         logger.warning("[XTREAM-EPG] parse failed for %s: %s", cache_file.name, e)
+        if on_read:
+            on_read(False)
         return {}

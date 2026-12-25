@@ -220,6 +220,8 @@ class StreamMatching:
             progress_callback=stream_progress_callback,
             status_callback=status_callback,
         )
+        if epg_index is not None:
+            result.guide_read_ok = epg_index.guide_read_ok
 
         # Purge stale cache entries at end of match
         matcher.purge_stale()
@@ -494,6 +496,7 @@ class StreamMatching:
             window_end=window_end,
             ttl_seconds=max(1, cache_hours) * 3600,
             parse_cache=getattr(self, "_xtream_parse_cache", None),
+            on_read=index.record_guide_read,
         )
         if programs:
             added = index.merge(programs)

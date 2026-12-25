@@ -7,6 +7,7 @@ import { EventMatcherModal } from "@/components/EventMatcherModal"
 import { useEventMatcher } from "@/hooks/useEventMatcher"
 import { StatusStrip } from "@/components/StatusStrip"
 import { GettingStarted } from "@/components/GettingStarted"
+import { GenerationAttention } from "@/components/GenerationAttention"
 import { useRecentRuns, useStats } from "@/hooks/useEPG"
 import { usePersistentCollapse } from "@/hooks/usePersistentCollapse"
 
@@ -60,6 +61,7 @@ export function Dashboard() {
         generation={stats?.generation_health}
         mediaServers={stats?.media_server_health}
       />
+      <GenerationAttention health={stats?.generation_health} notices={stats?.generation_attention} />
 
       {/* Getting Started (#818) — renders only while the install is still
           setting up; hides itself once a run has created a channel. */}
@@ -68,7 +70,7 @@ export function Dashboard() {
       {/* Generation History — full pipeline runs (matching, channels, EPG) */}
       {runs.length > 0 && (
         <div>
-          <h2 className="text-lg font-semibold mb-3">Generation History</h2>
+          <h2 id="generation-history" className="mb-3 scroll-mt-24 text-lg font-semibold">Generation History</h2>
           <div className="border rounded-lg overflow-hidden">
             <RunHistoryTable runs={visibleRuns} onFixStream={matcher.handleOpen} />
           </div>
