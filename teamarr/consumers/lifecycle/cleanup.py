@@ -46,8 +46,13 @@ class ChannelCleanup(_LifecycleHost):
         if not self._channel_manager:
             return False
 
+        from teamarr.database.channels.streams import channel_for_stream_edit, ordering_on_for
+
+        ordering_on = ordering_on_for(self._db_factory)
         with self._dispatcharr_lock:
-            current = self._channel_manager.get_channel(dispatcharr_channel_id)
+            current = channel_for_stream_edit(
+                self._channel_manager, dispatcharr_channel_id, ordering_on
+            )
             if not current:
                 return False
 

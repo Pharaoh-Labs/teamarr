@@ -192,6 +192,28 @@ In the **Dashboard's Managed Channels table**, a stream that is held back carrie
 
 This is the setting to use when a stream checker such as Podium or StreamFlow probes every stream on a channel: a big game can collect dozens, and the checker only needs the few you would ever fall back to.
 
+## Let another tool order the streams
+
+**Teamarr orders the streams on each channel**, at the bottom of the Global rules, is on by default. Switch it off when another tool, such as a stream checker with failover, decides the order in Dispatcharr.
+
+With it off, Teamarr never changes the order of a channel's streams:
+
+- A newly matched stream is added at the **end** of the order Dispatcharr holds.
+- A stream that is gone, or whose time slot has closed, is removed. The others stay where they are.
+- A channel whose streams are the same as Teamarr's is not touched, whatever their order.
+
+This applies to event channels and team channels, on every run, and to **Remove** and **Undo** on the Dashboard.
+
+What does not apply while it is off: re-ordering by the rules on this page (Global and scoped; they still decide the order of a brand-new channel's first streams and of several streams added together), [the live pin](#live-events-keep-their-1-stream), [the stream limit](#limit-the-streams-on-a-channel) and **Order streams now**. Your rules and settings are kept and apply again when you switch it back on; the first run after that puts every channel in rule order.
+
+Three things to know:
+
+- **Teamarr still decides which streams are on a channel.** A stream the other tool takes off a channel is added back, at the end, while it still matches the event. To keep a stream off, use **Remove** on the Dashboard.
+- **A stream on the channel that Teamarr did not put there is removed**, as it is with ordering on, unless you switch on **Leave streams Teamarr did not add**. That setting is available only while ordering is off. With it on, a stream that you or another tool added to a channel stays where it is; a stream Teamarr itself took off a channel (a closed time slot, your Remove, a stream that no longer exists) is still removed if it reappears.
+- **A time-shared guide stream returns at the end** each time its slot opens.
+
+Teamarr reads the channel from Dispatcharr immediately before it sends a change to its streams. Dispatcharr accepts only a complete stream list, so a re-order made by the other tool in the moment between that read and the change is lost; the next change that tool makes stands.
+
 ## Order streams now
 
 The **Order streams now** button at the bottom of the rules page re-sorts every managed channel by the saved rules without running a generation: it pulls fresh Stream Stats from Dispatcharr, re-applies the rules, and pushes only the channels whose order changed. Nothing else runs — no matching, no EPG rebuild, no media-server refresh — so it finishes in seconds. Like a manual generation it bypasses the live-event #1 pin, and it is unavailable while you have unsaved rule edits or a generation is in progress.

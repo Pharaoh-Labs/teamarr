@@ -130,7 +130,9 @@ def live_pin_enabled(conn) -> bool:
     try:
         from teamarr.database.settings import get_stream_ordering_settings
 
-        return bool(get_stream_ordering_settings(conn).pin_top_stream_while_live)
+        settings = get_stream_ordering_settings(conn)
+        # With ordering switched off (#1321) slot 1 is not Teamarr's to hold.
+        return bool(settings.pin_top_stream_while_live and settings.stream_ordering_enabled)
     except Exception:  # noqa: BLE001 — an unreadable setting keeps the default
         return True
 

@@ -458,8 +458,17 @@ class ChannelReconciler:
         pin_enabled = live_pin_enabled(conn)
         # With a stream limit (#1170) the live-pinned stream is on the channel
         # even when it ranks below the limit, so it must not read as drift.
-        from teamarr.database.channels.streams import max_streams_per_channel, with_live_pin
+        from teamarr.database.channels.streams import (
+            keep_remote_order,
+            known_stream_ids,
+            max_streams_per_channel,
+            stream_ordering_enabled,
+            with_live_pin,
+        )
 
+        # Ordering off (#1321): the order is Dispatcharr's. Only a difference
+        # in membership is drift, and the fix keeps the order it finds.
+        ordering_on = stream_ordering_enabled(conn)
         unlimited_streams = (
             get_all_ordered_stream_ids(conn, max_streams=0)
             if pin_enabled and max_streams_per_channel(conn) > 0
@@ -531,6 +540,10 @@ class ChannelReconciler:
                     db_stream_ids,
                     unlimited_streams.get(channel.id, []),
                     dispatcharr_stream_ids[0],
+                )
+            if not ordering_on and db_stream_ids:
+                db_stream_ids = keep_remote_order(
+                    dispatcharr_stream_ids, db_stream_ids, known_stream_ids(conn, channel.id)
                 )
             if db_stream_ids and db_stream_ids != dispatcharr_stream_ids:
                 # An order-only difference on a LIVE channel is the #232 pin

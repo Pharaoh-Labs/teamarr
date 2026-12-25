@@ -222,6 +222,7 @@ def run_full_generation(
 def _stage_m3u_refresh(context: GenerationContext) -> None:
     """Facade seam for the preparation phase's M3U refresh."""
     preparation.stage_m3u_refresh(context, refresh_m3u_accounts=_refresh_m3u_accounts)
+    preparation.refresh_channel_snapshot(context)
 
 
 def _stage_teams(context: GenerationContext) -> None:

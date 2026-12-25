@@ -188,6 +188,31 @@ class ChannelManager:
         with self._lock:
             return self._try_populate_cache()
 
+    def refresh_channels(self) -> list[DispatcharrChannel] | None:
+        """Read every channel from Dispatcharr now and replace the cache with it.
+
+        The cache has no expiry and is otherwise replaced only by
+        reconciliation at the end of a run, so between two runs it shows what
+        Teamarr last saw: a stream order another tool set in the meantime is
+        invisible, and a writer that edits "Dispatcharr's list" would send
+        the old order back (#1321). ``None`` when the read failed on ANY page
+        — the cache is then left as it was, never emptied or cut short: a
+        list with channels missing reads as "those channels are gone", and
+        their numbers as free.
+        """
+        raw_channels = self._client.paginated_get_or_none(
+            "/api/channels/channels/?page=1&page_size=1000",
+            error_context="channels",
+            require_complete=True,
+        )
+        if raw_channels is None:
+            return None
+        channels = [DispatcharrChannel.from_api(c) for c in raw_channels]
+        with self._lock:
+            self._cache.populate(channels)
+        logger.debug("[CHANNEL_CACHE] Refreshed %d channels", len(channels))
+        return channels
+
     def fetch_channel_numbers(self) -> dict[int, Any] | None:
         """Every channel's number as Dispatcharr holds it now, or ``None``.
 

@@ -139,6 +139,8 @@ def apply_stream_ordering(
     )
     from teamarr.database.channels.streams import (
         get_active_dispatcharr_stream_ids,
+        get_all_known_stream_ids,
+        keep_remote_order,
         refresh_stream_stats_bulk,
     )
     from teamarr.database.settings import get_stream_ordering_settings
@@ -152,6 +154,7 @@ def apply_stream_ordering(
         "windows_synced": 0,
         "order_drift_synced": 0,
         "stats_refreshed": 0,
+        "membership_synced": 0,
     }
     try:
         with db_factory() as conn:
@@ -161,7 +164,17 @@ def apply_stream_ordering(
             # when their window opens and detach when it closes (bead teamarr-uye).
             scoped_ordering = get_stream_ordering_scopes(conn)
             has_scoped_rules = any(scope.rules for scope in scoped_ordering)
-            if ordering_settings.rules or has_scoped_rules:
+            # Ordering switched off (#1321): the order Dispatcharr holds belongs
+            # to another tool. Nothing is scored, pinned or limited; each
+            # channel's membership is still synced (windows open and close,
+            # streams come and go) by merging into Dispatcharr's own order.
+            ordering_on = ordering_settings.stream_ordering_enabled
+            if not ordering_on:
+                logger.info(
+                    "[ORDERING] Stream ordering is off: syncing membership only, "
+                    "keeping Dispatcharr's order"
+                )
+            elif ordering_settings.rules or has_scoped_rules:
                 logger.info("[ORDERING] Applying scoped stream ordering rules")
             else:
                 logger.debug("[ORDERING] No ordering rules configured; running window sync only")
@@ -184,13 +197,26 @@ def apply_stream_ordering(
             # and Teamarr never pushed no matter what order Dispatcharr was holding.
             # Any divergence (a rejected push, a hand edit in Dispatcharr, a
             # reconciliation fix that wrote the wrong order) was therefore permanent.
-            # One list call on a fresh manager cache — the audit at the end of the
-            # run pays the same cost — gives us the real order to converge against.
+            # The channel cache is refreshed at the start of the run
+            # (``refresh_channel_snapshot``) and kept current by Teamarr's own
+            # PATCHes since, so this is the order as of the run's start.
+            #
+            # With ordering off that is not fresh enough: the list sent below
+            # is built ON Dispatcharr's order, so a re-order another tool made
+            # during the run would be written back as it was. Read again here;
+            # a failed read leaves ``order_known`` False and nothing is sent.
             dispatcharr_order: dict[int, list[int]] = {}
+            order_known = False
             if channel_mgr:
                 try:
-                    for d_channel in channel_mgr.get_channels():
-                        dispatcharr_order[d_channel.id] = list(d_channel.streams or ())
+                    refresh = (
+                        None if ordering_on else getattr(channel_mgr, "refresh_channels", None)
+                    )
+                    d_channels = refresh() if refresh is not None else channel_mgr.get_channels()
+                    if d_channels is not None:
+                        order_known = True
+                        for d_channel in d_channels:
+                            dispatcharr_order[d_channel.id] = list(d_channel.streams or ())
                 except Exception as e:
                     # Order convergence is best-effort: without it we fall back to
                     # the old change-gated behavior rather than failing the run.
@@ -229,7 +255,7 @@ def apply_stream_ordering(
                 for scope in scoped_ordering
                 for rule in scope.rules
             )
-            if has_stats_rule:
+            if has_stats_rule and ordering_on:
                 stat_stream_ids = get_active_dispatcharr_stream_ids(conn)
                 refreshed = refresh_stream_stats_bulk(conn, stat_stream_ids)
                 reorder_result["stats_refreshed"] = refreshed
@@ -240,7 +266,15 @@ def apply_stream_ordering(
                 )
 
             streams_by_channel = get_all_channel_streams(conn)
-            pre_order_by_channel = get_all_ordered_stream_ids(conn, now=window_now)
+            # The pre-update order is a fallback for one case only: a live,
+            # pinned channel whose Dispatcharr order could not be read. Scanned
+            # when first needed instead of on every run.
+            pre_order_cache: list[dict[int, list[int]]] = []
+
+            def pre_order_for(channel_id: int) -> list[int]:
+                if not pre_order_cache:
+                    pre_order_cache.append(get_all_ordered_stream_ids(conn, now=window_now))
+                return pre_order_cache[0].get(channel_id, [])
 
             # Phase 1 (serial, database): recompute and persist priorities.
             # Nothing here touches the network, so it stays on the one
@@ -277,14 +311,13 @@ def apply_stream_ordering(
                 # better can take the top spot mid-event.
                 pinned_top: int | None = None
                 if (
-                    not manual
+                    ordering_on
+                    and not manual
                     and ordering_settings.pin_top_stream_while_live
                     and is_channel_event_live(channel.event_date, channel.scheduled_delete_at)
                 ):
                     pre_order = (
-                        current_order
-                        if current_order is not None
-                        else pre_order_by_channel.get(channel.id, [])
+                        current_order if current_order is not None else pre_order_for(channel.id)
                     )
                     pinned_top = pre_order[0] if pre_order else None
                     # The pin's premise is that slot 1 is what somebody is
@@ -315,14 +348,18 @@ def apply_stream_ordering(
                             pinned_top = None
 
                 reordered_count = 0
-                ordering_service = get_stream_ordering_service(
-                    conn,
-                    channel.sport,
-                    channel.league,
-                    context=GameContext.from_channel(channel),
-                    cache=ordering_cache,
+                ordering_service = (
+                    get_stream_ordering_service(
+                        conn,
+                        channel.sport,
+                        channel.league,
+                        context=GameContext.from_channel(channel),
+                        cache=ordering_cache,
+                    )
+                    if ordering_on
+                    else None
                 )
-                if ordering_service.rules:
+                if ordering_service is not None and ordering_service.rules:
                     for stream in streams:
                         new_priority = ordering_service.compute_priority(stream)
                         if stream.priority != new_priority:
@@ -362,6 +399,8 @@ def apply_stream_ordering(
                 },
             )
             pushes: list[tuple[_OrderingPlan, list[int]]] = []
+            # Streams somebody else put on a channel stay when the setting says so.
+            known_by_channel = None if ordering_on else get_all_known_stream_ids(conn)
 
             for plan in plans:
                 channel = plan.channel
@@ -369,6 +408,31 @@ def apply_stream_ordering(
                 # currently out-of-window must be cleared (it re-attaches on a
                 # later run).
                 ordered_ids = list(post_order_by_channel.get(channel.id, []))
+
+                if not ordering_on:
+                    # Membership only (#1321). A channel Dispatcharr's list did
+                    # not show is unknown, never empty: with no order to build
+                    # on, nothing is sent and the next run looks again.
+                    if plan.current_order is None:
+                        continue
+                    if known_by_channel is not None:
+                        known = known_by_channel.get(channel.id, set())
+                    else:
+                        known = None
+                    merged = keep_remote_order(plan.current_order, ordered_ids, known)
+                    if merged == plan.current_order:
+                        continue
+                    reorder_result["membership_synced"] += 1
+                    logger.info(
+                        "[STREAM_AUDIT] membership: ch='%s' (d_id=%s) streams %s -> %s "
+                        "(order kept, #1321)",
+                        channel.channel_name,
+                        channel.dispatcharr_channel_id,
+                        plan.current_order,
+                        merged,
+                    )
+                    pushes.append((plan, merged))
+                    continue
 
                 if (
                     plan.pinned_top is not None
@@ -436,7 +500,9 @@ def apply_stream_ordering(
         # their streams obey the same scoped ordering rules and windows. This
         # opens its own connection and issues its own PATCHes, so it runs only
         # once the block above has committed and closed (#735, #826).
-        team_ordering = TeamChannelManager(db_factory, channel_mgr).sync_stream_ordering()
+        team_ordering = TeamChannelManager(db_factory, channel_mgr).sync_stream_ordering(
+            order_known=order_known
+        )
         reorder_result["managed_team_channels_reordered"] = team_ordering["channels"]
         reorder_result["managed_team_streams_reordered"] = team_ordering["streams"]
         if team_ordering["errors"]:
@@ -459,14 +525,17 @@ def apply_stream_ordering(
             reorder_result["channels_reordered"] > 0
             or reorder_result["windows_synced"] > 0
             or reorder_result["order_drift_synced"] > 0
+            or reorder_result["membership_synced"] > 0
         ):
             logger.info(
                 "[ORDERING] Reordered %d streams across %d channels; "
-                "window-synced %d channel(s); order-drift re-pushed %d channel(s)",
+                "window-synced %d channel(s); order-drift re-pushed %d channel(s); "
+                "membership-synced %d channel(s)",
                 reorder_result["streams_reordered"],
                 reorder_result["channels_reordered"],
                 reorder_result["windows_synced"],
                 reorder_result["order_drift_synced"],
+                reorder_result["membership_synced"],
             )
     except Exception as e:
         logger.warning("[ORDERING] Stream ordering failed: %s", e)
@@ -488,7 +557,12 @@ def run_stream_audit(
     """
     from teamarr.consumers.lifecycle import is_channel_event_live, live_pin_enabled
     from teamarr.database.channels import get_all_managed_channels, get_all_ordered_stream_ids
-    from teamarr.database.channels.streams import max_streams_per_channel, with_live_pin
+    from teamarr.database.channels.streams import (
+        get_all_known_stream_ids,
+        max_streams_per_channel,
+        stream_ordering_enabled,
+        with_live_pin,
+    )
 
     if not dispatcharr_client:
         return
@@ -508,6 +582,9 @@ def run_stream_audit(
         ordered_by_channel = get_all_ordered_stream_ids(conn)
         # The pin exemption below is conditional on the setting (#1187).
         pin_enabled = live_pin_enabled(conn)
+        # With ordering off (#1321) the order is Dispatcharr's; only membership is audited.
+        ordering_on = stream_ordering_enabled(conn)
+        known_by_channel = get_all_known_stream_ids(conn)
         # With a stream limit (#1170) the live-pinned stream is on the channel
         # even when it ranks below; the unlimited lists say whether slot 1 is ours.
         limited = max_streams_per_channel(conn) > 0
@@ -543,8 +620,14 @@ def run_stream_audit(
                 continue
 
             d_stream_ids = list(d_channel.streams or ())
-            if unlimited_by_channel and d_stream_ids and is_channel_event_live(
-                channel.event_date, channel.scheduled_delete_at
+            if known_by_channel is not None:
+                # Streams somebody else put there are not Teamarr's to compare.
+                known = known_by_channel.get(channel.id, set())
+                d_stream_ids = [sid for sid in d_stream_ids if sid in known]
+            if (
+                unlimited_by_channel
+                and d_stream_ids
+                and is_channel_event_live(channel.event_date, channel.scheduled_delete_at)
             ):
                 db_stream_ids = with_live_pin(
                     db_stream_ids, unlimited_by_channel.get(channel.id, []), d_stream_ids[0]
@@ -562,7 +645,7 @@ def run_stream_audit(
                     sorted(d_stream_ids),
                     len(d_stream_ids),
                 )
-            elif db_stream_ids != d_stream_ids:
+            elif ordering_on and db_stream_ids != d_stream_ids:
                 # Same streams, different order. Expected on a live channel: the
                 # #1 pin (#232) deliberately holds the watched stream on top,
                 # against the DB's rule-truth order, until the event ends —

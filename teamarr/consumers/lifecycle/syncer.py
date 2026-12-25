@@ -67,7 +67,10 @@ class ChannelSyncer(_LifecycleHost):
             stream_removed_by_user,
             update_managed_channel,
         )
-        from teamarr.database.channels.streams import stream_held_back_by_limit
+        from teamarr.database.channels.streams import (
+            stream_held_back_by_limit,
+            stream_ordering_enabled,
+        )
 
         result = StreamProcessResult()
 
@@ -221,7 +224,17 @@ class ChannelSyncer(_LifecycleHost):
                     # db_updates["dispatcharr_stream_id"] here, but that column only
                     # exists on managed_channel_streams — it raised "no such column" on
                     # every drift fix and aborted the sync (bead 91l).
-                    new_streams = current_stream_ids + [stream_id]
+                    if not stream_ordering_enabled(conn):
+                        # Ordering off (#1321): add to the order Dispatcharr
+                        # holds now, not the one cached at the run's start.
+                        fresh = self._channel_manager.get_channel(
+                            existing.dispatcharr_channel_id, use_cache=False
+                        )
+                        if fresh is not None:
+                            current_stream_ids = list(fresh.streams or ())
+                    new_streams = current_stream_ids + [
+                        sid for sid in [stream_id] if sid not in current_stream_ids
+                    ]
                     update_data["streams"] = new_streams
                     changes_made.append(f"streams: added {stream_id}")
                     self._stream_drift_fix_count += 1

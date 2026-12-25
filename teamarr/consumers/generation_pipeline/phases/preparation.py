@@ -38,6 +38,28 @@ def stage_m3u_refresh(
         )
 
 
+def refresh_channel_snapshot(context: GenerationContext) -> None:
+    """Start the run from Dispatcharr's channels as they are now (#1321).
+
+    The channel cache has no expiry and was replaced only by reconciliation at
+    the end of a run, so the next run read the previous run's picture: a stream
+    order changed in between went unseen for a whole run (and was overwritten
+    one run late), and every writer that edits "Dispatcharr's list" in place
+    — a detached stream, a keyword move, a drift repair — sent the old order
+    back. One list request. A failed read keeps the cache it had.
+    """
+    client = context.dispatcharr_client
+    channels = getattr(client, "channels", None) if client else None
+    refresh = getattr(channels, "refresh_channels", None)
+    if refresh is None:
+        return
+    try:
+        if refresh() is None:
+            logger.warning("[GENERATION] Could not refresh the Dispatcharr channel list")
+    except Exception as e:  # noqa: BLE001 - the run goes on with the cache it has
+        logger.warning("[GENERATION] Could not refresh the Dispatcharr channel list: %s", e)
+
+
 def _refresh_enabled(db_factory: Callable[[], Any]) -> bool:
     """Read the switch; an unreadable setting keeps the default (refresh)."""
     try:

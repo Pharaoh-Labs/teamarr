@@ -311,6 +311,24 @@ def mark_team_stream_rows(conn: Connection, row_ids: list[int], *, removed: bool
         )
 
 
+def known_team_stream_ids(conn: Connection, team_id: int) -> set[int] | None:
+    """Every stream Teamarr has a row for on a team's channels (#1321).
+
+    ``known`` for ``keep_remote_order``; None when streams Teamarr did not add
+    are removed. One set for the main and keyword channels: a stream routed to
+    another of the team's channels is Teamarr's, not somebody else's.
+    """
+    from teamarr.database.channels.streams import keeps_unmanaged_streams
+
+    if not keeps_unmanaged_streams(conn):
+        return None
+    rows = conn.execute(
+        "SELECT DISTINCT dispatcharr_stream_id FROM managed_team_channel_streams WHERE team_id = ?",
+        (team_id,),
+    ).fetchall()
+    return {row[0] for row in rows}
+
+
 def active_stream_ids(
     conn: Connection,
     team_id: int,

@@ -1041,6 +1041,8 @@ export function StreamOrderingManager() {
   const [pinTopWhileLive, setPinTopWhileLive] = useState(true)
   // #1170: stream limit per channel (global only; 0 = unlimited).
   const [maxStreams, setMaxStreams] = useState(0)
+  const [orderingEnabled, setOrderingEnabled] = useState(true)
+  const [keepUnmanaged, setKeepUnmanaged] = useState(false)
   const [scopeDraft, setScopeDraft] = useState<ScopeDraft | null>(null)
   const [isImporting, setIsImporting] = useState(false)
   const [exportWarning, setExportWarning] = useState(false)
@@ -1190,6 +1192,8 @@ export function StreamOrderingManager() {
     setUseGlobalPriority(scopedSource?.use_global_priority ?? false)
     setPinTopWhileLive(settings?.pin_top_stream_while_live ?? true)
     setMaxStreams(settings?.max_streams_per_channel ?? 0)
+    setOrderingEnabled(settings?.stream_ordering_enabled ?? true)
+    setKeepUnmanaged(settings?.keep_unmanaged_streams ?? false)
     setHasChanges(false)
   }
 
@@ -1303,6 +1307,8 @@ export function StreamOrderingManager() {
           rules: serializedRules(),
           pin_top_stream_while_live: pinTopWhileLive,
           max_streams_per_channel: maxStreams,
+          stream_ordering_enabled: orderingEnabled,
+          keep_unmanaged_streams: keepUnmanaged,
         })
       toast.success("Stream ordering rules saved")
       setHasChanges(false)
@@ -1800,6 +1806,38 @@ export function StreamOrderingManager() {
           <div className="pt-2 border-t space-y-1">
             <label className="flex items-center gap-2 text-sm cursor-pointer">
               <Checkbox
+                checked={orderingEnabled}
+                onCheckedChange={(checked) => {
+                  setOrderingEnabled(checked === true)
+                  setHasChanges(true)
+                }}
+              />
+              Teamarr orders the streams on each channel
+            </label>
+            <p className="text-xs text-muted-foreground pl-6 pb-2">
+              {orderingEnabled
+                ? "On: streams are ordered by the rules on this page, every run."
+                : "Off: Teamarr never changes the order of a channel's streams, so an order set in Dispatcharr or by another tool stays. It still adds a newly matched stream at the end and removes one that is gone. The rules on this page, the two settings below and all scoped rules do not apply. A stream another tool takes off a channel is added back while it still matches."}
+            </p>
+            <label className="flex items-center gap-2 text-sm cursor-pointer">
+              <Checkbox
+                disabled={orderingEnabled}
+                checked={!orderingEnabled && keepUnmanaged}
+                onCheckedChange={(checked) => {
+                  setKeepUnmanaged(checked === true)
+                  setHasChanges(true)
+                }}
+              />
+              Leave streams Teamarr did not add
+            </label>
+            <p className="text-xs text-muted-foreground pl-6 pb-2">
+              {orderingEnabled
+                ? "Available when Teamarr does not order the streams. While it does, a stream on a channel that Teamarr did not put there is removed."
+                : "On: a stream that you or another tool put on a channel stays where it is. Off: it is removed on the next run. Either way, a stream Teamarr itself took off a channel stays off."}
+            </p>
+            <label className="flex items-center gap-2 text-sm cursor-pointer">
+              <Checkbox
+                disabled={!orderingEnabled}
                 checked={pinTopWhileLive}
                 onCheckedChange={(checked) => {
                   setPinTopWhileLive(checked === true)
@@ -1819,6 +1857,7 @@ export function StreamOrderingManager() {
                 type="number"
                 min={0}
                 max={500}
+                disabled={!orderingEnabled}
                 value={maxStreams}
                 onChange={(e) => {
                   const value = Number.parseInt(e.target.value, 10)
@@ -1852,7 +1891,7 @@ export function StreamOrderingManager() {
               variant="outline"
               size="sm"
               onClick={handleApplyNow}
-              disabled={applyOrdering.isPending || hasChanges}
+              disabled={applyOrdering.isPending || hasChanges || !orderingEnabled}
             >
               {applyOrdering.isPending ? (
                 <LoaderCircle className="h-4 w-4 mr-2 animate-spin" />
