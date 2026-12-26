@@ -22,7 +22,7 @@ A read-only strip across the top shows system health at a glance:
 | **Next scheduled run** | The next run time in your display time zone. Shows **Manual only** if scheduling is off in settings or through `SCHEDULER=off`. Shows **Schedule unavailable** if scheduling is on but the scheduler cannot give a next run time. |
 | **Managed channels** | Active Teamarr channel count recorded by the last generation run |
 | **Matched** | Overall stream match rate, color-coded (only shown when match data exists) |
-| **Media servers** | Appears only when a configured Emby, Jellyfin, Channels DVR, or Plex server has failed its post-generation refresh on three or more consecutive runs. Hover for the server, failure count, and last error. A single miss stays quiet — this catches a server that has quietly stopped refreshing (a moved host, an expired key) |
+| **Media servers** | Appears only when a configured Emby, Jellyfin, Channels DVR, Plex, or Silo server has failed its post-generation refresh on three or more consecutive runs. Hover for the server, failure count, and last error. A single miss stays quiet — this catches a server that has quietly stopped refreshing (a moved host, an expired key) |
 | **EPG URL** | The XMLTV URL with a one-click **Copy** button — this is where you grab the URL for Dispatcharr |
 
 {: .note }

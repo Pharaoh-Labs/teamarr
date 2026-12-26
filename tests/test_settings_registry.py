@@ -99,6 +99,7 @@ def test_pydantic_models_field_parity():
         ("jellyfin", m.JellyfinSettingsModel, m.JellyfinSettingsUpdate),
         ("channelsdvr", m.ChannelsDVRSettingsModel, m.ChannelsDVRSettingsUpdate),
         ("plex", m.PlexSettingsModel, m.PlexSettingsUpdate),
+        ("silo", m.SiloSettingsModel, m.SiloSettingsUpdate),
         ("proxy", m.ProxySettingsModel, m.ProxySettingsUpdate),
     ]
     # Update models may carry control flags that are not persisted fields.

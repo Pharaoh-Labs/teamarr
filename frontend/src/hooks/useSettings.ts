@@ -59,6 +59,9 @@ import {
   updatePlexSettings,
   testPlexConnection,
   getPlexDvrs,
+  getSiloSettings,
+  updateSiloSettings,
+  testSiloConnection,
   getProxyProviders,
   getProxySettings,
   updateProxySettings,
@@ -274,6 +277,11 @@ export const useUpdatePlexSettings = settingsMutationHook(updatePlexSettings, [
   ["plex", "dvrs"],
 ])
 
+export const useSiloSettings = settingsQueryHook("silo", getSiloSettings)
+export const useUpdateSiloSettings = settingsMutationHook(updateSiloSettings, [
+  ["settings", "silo"],
+])
+
 export const useProxySettings = settingsQueryHook("proxy", getProxySettings)
 export const useUpdateProxySettings = settingsMutationHook(updateProxySettings, [
   ["settings", "proxy"],
@@ -302,6 +310,10 @@ export function useTestChannelsDVRConnection() {
 
 export function useTestPlexConnection() {
   return useMutation({ mutationFn: testPlexConnection })
+}
+
+export function useTestSiloConnection() {
+  return useMutation({ mutationFn: testSiloConnection })
 }
 
 // ---------------------------------------------------------------------------

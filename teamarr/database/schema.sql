@@ -693,6 +693,14 @@ CREATE TABLE IF NOT EXISTS settings (
     plex_enabled BOOLEAN DEFAULT 0,
     plex_servers JSON,
 
+    -- Silo Integration (Live TV Lineup + Guide Refresh, #1396)
+    -- silo_servers is a JSON list of {name, url, api_key, source_id,
+    -- guide_source_id} entries. source_id is Silo's playlist source that reads
+    -- Dispatcharr, guide_source_id its XMLTV guide source; each is refreshed
+    -- when set, the lineup first.
+    silo_enabled BOOLEAN DEFAULT 0,
+    silo_servers JSON,
+
     -- Schema Version
     schema_version INTEGER DEFAULT 105
 );

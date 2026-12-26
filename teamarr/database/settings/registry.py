@@ -48,6 +48,7 @@ from .types import (
     ProxySettings,
     ReconciliationSettings,
     SchedulerSettings,
+    SiloSettings,
     StreamFilterSettings,
     StreamOrderingSettings,
     TeamFilterSettings,
@@ -342,6 +343,30 @@ def _parse_plex_servers(raw: Any) -> list:
     ]
 
 
+def _parse_silo_servers(raw: Any) -> list:
+    from .types import SiloServer
+
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(data, list):
+        return []
+    return [
+        SiloServer(
+            name=entry.get("name", ""),
+            url=entry.get("url"),
+            api_key=entry.get("api_key"),
+            source_id=entry.get("source_id"),
+            guide_source_id=entry.get("guide_source_id"),
+        )
+        for entry in data
+        if isinstance(entry, dict)
+    ]
+
+
 def _parse_media_servers(raw: Any) -> list:
     from .types import MediaServerEntry
 
@@ -600,6 +625,21 @@ GROUPS: dict[str, GroupSpec] = {
                 },
             ),
             "Plex",
+        ),
+        GroupSpec(
+            "silo",
+            SiloSettings,
+            _specs(
+                SiloSettings,
+                prefix="silo_",
+                hooks={
+                    "servers": {
+                        "parse": _parse_silo_servers,
+                        "dump": _dump_server_list,
+                    },
+                },
+            ),
+            "Silo",
         ),
         GroupSpec("proxy", ProxySettings, _specs(ProxySettings, prefix="proxy_"), "Proxy"),
     )

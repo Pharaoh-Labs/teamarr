@@ -327,8 +327,8 @@ def test_bundle_redacts_credentials_nested_in_json_settings(db_path, tmp_path):
     )
     with get_connection(db_path) as conn:
         conn.execute(
-            "UPDATE settings SET emby_servers = ?, jellyfin_servers = ?",
-            (servers, servers.replace("emby", "jelly")),
+            "UPDATE settings SET emby_servers = ?, jellyfin_servers = ?, silo_servers = ?",
+            (servers, servers.replace("emby", "jelly"), servers.replace("emby", "silo")),
         )
         conn.commit()
 
@@ -339,7 +339,13 @@ def test_bundle_redacts_credentials_nested_in_json_settings(db_path, tmp_path):
         contents = "\n".join(archive.read(name).decode() for name in archive.namelist())
         report = json.loads(archive.read("support-report.json"))
 
-    for leaked in ("hunter2-emby", "emby-key-0123456789", "hunter2-jelly", "jelly-key-0123456789"):
+    for leaked in (
+        "hunter2-emby",
+        "emby-key-0123456789",
+        "hunter2-jelly",
+        "jelly-key-0123456789",
+        "silo-key-0123456789",
+    ):
         assert leaked not in contents
     [emby] = report["configuration"]["settings"]["emby_servers"]
     assert emby["name"] == "Living Room"
