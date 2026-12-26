@@ -28,6 +28,7 @@ from .types import (
     PlexSettings,
     ProxySettings,
     SchedulerSettings,
+    SiloSettings,
     StreamFilterSettings,
     StreamOrderingSettings,
     TeamFilterSettings,
@@ -179,6 +180,11 @@ def get_channelsdvr_settings(conn: Connection) -> ChannelsDVRSettings:
 def get_plex_settings(conn: Connection) -> PlexSettings:
     """Get Plex integration settings."""
     return _get_group(conn, "plex")
+
+
+def get_silo_settings(conn: Connection) -> SiloSettings:
+    """Get Silo integration settings."""
+    return _get_group(conn, "silo")
 
 
 def get_proxy_settings(conn: Connection) -> ProxySettings:

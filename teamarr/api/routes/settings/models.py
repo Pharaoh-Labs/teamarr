@@ -899,6 +899,74 @@ class PlexSettingsUpdate(BaseModel):
     servers: list[PlexServerUpdateModel] | None = None
 
 
+class SiloServerModel(BaseModel):
+    """One Silo server target (#1396). The API key is masked."""
+
+    name: str = ""
+    url: str | None = None
+    api_key: str | None = None
+    source_id: str | None = None
+    guide_source_id: str | None = None
+
+    @field_serializer("api_key")
+    @classmethod
+    def _mask_api_key(cls, v: str | None) -> str | None:
+        return MASKED_SECRET if v else None
+
+
+class SiloServerUpdateModel(BaseModel):
+    """Update-path twin of SiloServerModel — NO masking serializer.
+
+    See MediaServerEntryUpdateModel for why.
+    """
+
+    name: str = ""
+    url: str | None = None
+    api_key: str | None = None
+    source_id: str | None = None
+    guide_source_id: str | None = None
+
+
+class SiloSettingsModel(BaseModel):
+    """Silo integration settings."""
+
+    enabled: bool = False
+    servers: list[SiloServerModel] = []
+
+
+class SiloSettingsUpdate(BaseModel):
+    """Update model for Silo settings (all fields optional).
+
+    `servers` is full-replace: send the complete list.
+    """
+
+    enabled: bool | None = None
+    servers: list[SiloServerUpdateModel] | None = None
+
+
+class SiloConnectionTestRequest(BaseModel):
+    """Request to test a Silo connection."""
+
+    url: str | None = Field(None, description="Override URL (uses saved if not provided)")
+    api_key: str | None = Field(None, description="Override API key")
+    source_id: str | None = Field(None, description="Live source ID to check")
+    guide_source_id: str | None = Field(None, description="Guide source ID to check")
+
+
+class SiloConnectionTestResponse(BaseModel):
+    """Response from a Silo connection test.
+
+    `ids_checked` is False when the key may only refresh (admin:tv:refresh):
+    such a key cannot read a source, so the two IDs were not verified.
+    """
+
+    success: bool
+    ids_checked: bool = False
+    source_name: str | None = None
+    guide_source_name: str | None = None
+    error: str | None = None
+
+
 class PlexConnectionTestRequest(BaseModel):
     """Request to test Plex connection."""
 
@@ -992,6 +1060,7 @@ class AllSettingsModel(BaseModel):
     jellyfin: JellyfinSettingsModel = JellyfinSettingsModel()
     channelsdvr: ChannelsDVRSettingsModel = ChannelsDVRSettingsModel()
     plex: PlexSettingsModel = PlexSettingsModel()
+    silo: SiloSettingsModel = SiloSettingsModel()
     proxy: ProxySettingsModel = ProxySettingsModel()
     epg_generation_counter: int = 0
     schema_version: int = 44

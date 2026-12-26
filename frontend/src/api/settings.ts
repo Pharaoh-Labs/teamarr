@@ -501,6 +501,31 @@ export interface PlexDvrsResponse {
   error?: string | null
 }
 
+// One Silo server target (#1396). The API key round-trips masked
+// ("********") for untouched rows; the backend merges the stored value back.
+export interface SiloServer {
+  name: string
+  url: string | null
+  api_key: string | null
+  source_id: string | null
+  guide_source_id: string | null
+}
+
+export interface SiloSettings {
+  enabled: boolean
+  // Full-replace on update: send the complete list
+  servers: SiloServer[]
+}
+
+export interface SiloTestResponse {
+  success: boolean
+  // false when the key may only refresh: the two IDs could not be read
+  ids_checked: boolean
+  source_name?: string | null
+  guide_source_name?: string | null
+  error?: string | null
+}
+
 export interface AllSettings {
   dispatcharr: DispatcharrSettings
   lifecycle: LifecycleSettings
@@ -518,6 +543,7 @@ export interface AllSettings {
   jellyfin?: JellyfinSettings
   channelsdvr?: ChannelsDVRSettings
   plex?: PlexSettings
+  silo?: SiloSettings
   proxy?: ProxySettings
   epg_generation_counter: number
   schema_version: number
@@ -954,6 +980,24 @@ export async function testPlexConnection(data?: { url?: string; token?: string }
 
 export async function getPlexDvrs(url?: string, token?: string): Promise<PlexDvrsResponse> {
   return api.post("/plex/dvrs", { url, token })
+}
+
+// Silo Settings API
+export async function getSiloSettings(): Promise<SiloSettings> {
+  return api.get("/settings/silo")
+}
+
+export async function updateSiloSettings(data: Partial<SiloSettings>): Promise<SiloSettings> {
+  return api.put("/settings/silo", data)
+}
+
+export async function testSiloConnection(data?: {
+  url?: string
+  api_key?: string
+  source_id?: string
+  guide_source_id?: string
+}): Promise<SiloTestResponse> {
+  return api.post("/silo/test", data || {})
 }
 
 // Provider Proxy Settings API

@@ -20,6 +20,7 @@ from teamarr.plex.client import (
     guide_path_from_lineup,
     is_complete_xmltv,
 )
+from teamarr.silo.client import SiloClient
 from teamarr.utilities.channel_numbers import format_channel_number
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -47,6 +48,7 @@ def get_media_refresh_jobs(db_factory: Callable[[], Any]) -> list[tuple[str, Any
         get_emby_settings,
         get_jellyfin_settings,
         get_plex_settings,
+        get_silo_settings,
     )
 
     try:
@@ -55,6 +57,7 @@ def get_media_refresh_jobs(db_factory: Callable[[], Any]) -> list[tuple[str, Any
             jellyfin_settings = get_jellyfin_settings(conn)
             channelsdvr_settings = get_channelsdvr_settings(conn)
             plex_settings = get_plex_settings(conn)
+            silo_settings = get_silo_settings(conn)
     except Exception as exc:
         logger.warning("[MEDIA_SERVERS] Could not load refresh settings: %s", exc)
         return []
@@ -70,6 +73,8 @@ def get_media_refresh_jobs(db_factory: Callable[[], Any]) -> list[tuple[str, Any
         )
     if plex_settings.enabled:
         jobs.extend(("plex", server) for server in plex_settings.servers if server.url)
+    if silo_settings.enabled:
+        jobs.extend(("silo", server) for server in silo_settings.servers if server.url)
     return jobs
 
 
@@ -136,6 +141,7 @@ def media_refresh_title(kind: str) -> str:
         "jellyfin": "Jellyfin",
         "channelsdvr": "Channels DVR",
         "plex": "Plex",
+        "silo": "Silo",
     }.get(kind, "media server")
 
 
@@ -207,7 +213,7 @@ def run_media_server_refreshes(
 ) -> list[tuple[str, str, dict]]:
     """Run every media-server refresh job concurrently (#471).
 
-    Each job is (kind, server) with kind in emby/jellyfin/channelsdvr/plex.
+    Each job is (kind, server) with kind in emby/jellyfin/channelsdvr/plex/silo.
     Returns (kind, label, outcome) triples where outcome carries "guide"
     (Emby/Jellyfin/Plex) or "m3u"/"epg" (Channels DVR) result dicts. A job
     that raises yields a failed "guide" outcome — never an exception.
@@ -251,8 +257,8 @@ def run_media_server_refreshes(
 def media_server_outcome(kind: str, label: str, outcome: dict) -> dict:
     """Flatten one server's refresh result for the run row (#649).
 
-    Channels DVR has two steps (m3u + epg); it counts as a success only when
-    both did, and reports the first error.
+    Channels DVR and Silo have two steps (m3u + epg); either counts as a
+    success only when both did, and reports the first error.
     """
     parts = [v for v in (outcome.get("guide"), outcome.get("m3u"), outcome.get("epg")) if v]
     errors = [p.get("error") or p.get("message") for p in parts if not p.get("success")]
@@ -602,6 +608,15 @@ def refresh_one_media_server(
         )
         return {"m3u": m3u_res, "epg": epg_res}
 
+    if kind == "silo":
+        lineup_res, guide_res = refresh_silo_server(
+            server,
+            label,
+            lambda msg: update_progress("silo", 97, f"{msg} ({label})"),
+            is_cancellation_requested,
+        )
+        return {"m3u": lineup_res, "epg": guide_res}
+
     title = "Emby" if kind == "emby" else "Jellyfin"
     client_cls = EmbyClient if kind == "emby" else JellyfinClient
     client = client_cls(
@@ -636,6 +651,61 @@ def refresh_one_media_server(
             guide_result.get("message"),
         )
     return {"guide": guide_result}
+
+
+def refresh_silo_server(
+    server: Any,
+    label: str,
+    progress: Callable[[str], None],
+    is_cancellation_requested: Callable[[], bool],
+) -> tuple[dict | None, dict | None]:
+    """Refresh one Silo server's playlist source, then its guide source (#1396).
+
+    The lineup is read first and waited for: Silo maps guide entries onto the
+    channels it has, so a guide read against the old lineup leaves a new
+    channel without programmes. A lineup refresh that failed or that Silo held
+    back does not stop the guide refresh — the channels that are already
+    there still get their programmes.
+
+    Returns (lineup_result, guide_result); either is None when that ID is
+    not configured.
+    """
+    client = SiloClient(
+        base_url=server.url,
+        api_key=server.api_key or "",
+        source_id=server.source_id or "",
+        guide_source_id=server.guide_source_id or "",
+    )
+    if not (client.source_id or client.guide_source_id):
+        logger.warning(
+            "[SILO] %s: enabled but no live source ID or guide source ID "
+            "configured — nothing to refresh. Set them in Settings.",
+            label,
+        )
+        return None, None
+
+    results: list[dict | None] = []
+    for what, configured, call in (
+        ("channels", client.source_id, client.refresh_source),
+        ("guide", client.guide_source_id, client.refresh_guide),
+    ):
+        if not configured:
+            results.append(None)
+            continue
+        progress(f"Refreshing Silo {what}...")
+        res = call(cancellation_check=is_cancellation_requested)
+        if res.get("success"):
+            logger.info(
+                "[SILO] %s: %s refresh completed in %.1fs: %s",
+                label,
+                what,
+                res.get("duration", 0),
+                res.get("outcome") or {},
+            )
+        else:
+            logger.warning("[SILO] %s: %s refresh failed: %s", label, what, res.get("message"))
+        results.append(res)
+    return results[0], results[1]
 
 
 def refresh_channelsdvr_server(

@@ -40,6 +40,7 @@ from .models import (
     ProxySettingsModel,
     ReconciliationSettingsModel,
     SchedulerSettingsModel,
+    SiloSettingsModel,
     StreamOrderingRuleModel,
     StreamOrderingSettingsModel,
     TeamFilterSettingsModel,
@@ -47,6 +48,7 @@ from .models import (
 )
 from .plex import router as plex_router
 from .proxy import router as proxy_router
+from .silo import router as silo_router
 from .stream_ordering import router as stream_ordering_router
 from .team_filter import router as team_filter_router
 from .update_check import router as update_check_router
@@ -61,6 +63,7 @@ router.include_router(emby_router)
 router.include_router(jellyfin_router)
 router.include_router(channelsdvr_router)
 router.include_router(plex_router)
+router.include_router(silo_router)
 router.include_router(lifecycle_router)
 router.include_router(managed_team_channels_router)
 router.include_router(epg_router)
@@ -110,6 +113,7 @@ __all__ = [
     "JellyfinSettingsModel",
     "LifecycleSettingsModel",
     "PlexSettingsModel",
+    "SiloSettingsModel",
     "ReconciliationSettingsModel",
     "SchedulerSettingsModel",
     "StreamOrderingRuleModel",

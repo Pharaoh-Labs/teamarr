@@ -517,6 +517,32 @@ class PlexSettings:
 
 
 @dataclass
+class SiloServer:
+    """One Silo server target for post-generation Live TV refresh (#1396).
+
+    `source_id` is the playlist (live) source that reads Dispatcharr and
+    `guide_source_id` the XMLTV guide source; each is refreshed when set.
+    """
+
+    name: str = ""
+    url: str | None = None
+    api_key: str | None = None
+    source_id: str | None = None
+    guide_source_id: str | None = None
+
+
+@dataclass
+class SiloSettings:
+    """Silo integration settings for Live TV lineup + guide refresh.
+
+    Multi-server: refresh fans out over every entry in `servers`.
+    """
+
+    enabled: bool = False
+    servers: list[SiloServer] = field(default_factory=list)
+
+
+@dataclass
 class AllSettings:
     """Complete application settings."""
 
@@ -542,6 +568,7 @@ class AllSettings:
     jellyfin: JellyfinSettings = field(default_factory=JellyfinSettings)
     channelsdvr: ChannelsDVRSettings = field(default_factory=ChannelsDVRSettings)
     plex: PlexSettings = field(default_factory=PlexSettings)
+    silo: SiloSettings = field(default_factory=SiloSettings)
     proxy: ProxySettings = field(default_factory=ProxySettings)
     epg_generation_counter: int = 0
     schema_version: int = 52

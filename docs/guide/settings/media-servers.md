@@ -11,7 +11,7 @@ Connect media servers so their live TV guides refresh automatically after each E
 
 ![Settings → Media Servers — per-integration toggles and server rows](../../assets/images/settings-media-servers.png)
 
-All four integrations support **any number of servers**, and every configured server across all four refreshes **in parallel** after generation — one slow or offline server never delays the others.
+All five integrations support **any number of servers**, and every configured server across all five refreshes **in parallel** after generation — one slow or offline server never delays the others.
 
 Each integration has its own **Enable** toggle — a configured-but-disabled integration is silently skipped, so if a server never refreshes, check the toggle first. Every server row has a **Test** button that reports the connected server and version. Rows added without a URL are dropped on save.
 
@@ -65,3 +65,27 @@ Saved tokens display as `********` — leave them as-is to keep the stored value
 Before writing the channel map, Teamarr checks that Dispatcharr's XMLTV guide for that DVR is complete (Plex fetches it immediately after the write). Plex has been seen crashing outright when it reads a guide Dispatcharr is still rewriting, so if the guide isn't whole within 90 seconds Teamarr skips that server for the run — it shows as a failed refresh — and tries again on the next generation.
 
 Plex does not need explicit channel removal from Teamarr: channels that drop out of Dispatcharr's HDHomeRun lineup are pruned by Plex itself on its own polling cadence.
+
+## Silo
+
+[Silo](https://github.com/Silo-Server/silo-server) reads a playlist source and an XMLTV guide source on its own schedule — every six hours by default, and never more often than every 15 minutes — so a new event channel can be missing for a while and an ended one can stay. After each generation Teamarr refreshes both, in this order, and waits for each to finish:
+
+1. **Live source** — the playlist source that reads Dispatcharr (`POST /api/v2/admin/tv/sources/<id>/refresh`)
+2. **Guide source** — the XMLTV guide for those channels (`POST /api/v2/admin/tv/guide-sources/<id>/refresh`)
+
+The channels go first because Silo maps guide entries onto the channels it already has.
+
+### Setup
+
+Each server entry needs a **URL**, an **API Key**, a **Live Source ID** and a **Guide Source ID**. Leave either ID empty to skip that refresh.
+
+- **API key** — a key limited to the `admin:tv:refresh` scope is enough; it can start the two refreshes and read their progress, nothing else. Saved keys display as `********` — leave them as-is to keep the stored value.
+- **IDs** — the `id` values Silo returns from `GET /api/v2/admin/tv/sources` and `GET /api/v2/admin/tv/guide-sources`. A refresh-only key cannot read those lists, so the IDs are pasted by hand.
+
+**Test** refreshes nothing. With a full administrator key it reads both sources and shows their names. With a refresh-only key it can only confirm that Silo accepts the key; the two IDs are checked for the first time by the next generation.
+
+### Held refreshes
+
+Silo does not apply a refresh that would drop most of a lineup or guide at once: the refresh ends "held" and the server keeps what it had. Event channels come and go in large numbers, so this can happen after a busy day. Teamarr reports a held refresh as a **failed** refresh, with Silo's reason and the before/after counts, because the server is still showing the old channels — it counts toward the Dashboard's **Media servers … not refreshing** warning like any other failure.
+
+A refresh-only key cannot force a held refresh. Either turn on the source's `changes_heavily` setting in Silo, which lets a large change through, or apply the held refresh in Silo's admin pages.

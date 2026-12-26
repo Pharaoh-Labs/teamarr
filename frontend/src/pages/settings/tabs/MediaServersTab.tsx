@@ -25,8 +25,11 @@ import {
   useUpdatePlexSettings,
   useTestPlexConnection,
   usePlexDvrs,
+  useSiloSettings,
+  useUpdateSiloSettings,
+  useTestSiloConnection,
 } from "@/hooks/useSettings"
-import type { ChannelsDVRServer, ChannelsDVRSettings, EmbySettings, JellyfinSettings, MediaServerEntry, PlexServer, PlexSettings } from "@/api/settings"
+import type { ChannelsDVRServer, ChannelsDVRSettings, EmbySettings, JellyfinSettings, MediaServerEntry, PlexServer, PlexSettings, SiloServer, SiloSettings } from "@/api/settings"
 import { useChannelProfiles } from "@/hooks/useDispatcharr"
 
 interface TestResult {
@@ -882,6 +885,224 @@ function PlexForm({ initial }: { initial: PlexSettings }) {
   )
 }
 
+function SiloCard() {
+  const { data } = useSiloSettings()
+  if (!data) return null
+  return <SiloForm initial={data} />
+}
+
+const EMPTY_SILO_SERVER: SiloServer = {
+  name: "",
+  url: null,
+  api_key: null,
+  source_id: null,
+  guide_source_id: null,
+}
+
+interface SiloServerRowProps {
+  index: number
+  server: SiloServer
+  onChange: (server: SiloServer) => void
+  onRemove: () => void
+  removable: boolean
+}
+
+function SiloServerRow({ index, server, onChange, onRemove, removable }: SiloServerRowProps) {
+  const testSilo = useTestSiloConnection()
+  const [testResult, setTestResult] = useState<TestResult | null>(null)
+
+  const idPrefix = `silo-${index}`
+
+  const handleTest = async () => {
+    try {
+      setTestResult(null)
+      const result = await testSilo.mutateAsync({
+        url: server.url || undefined,
+        api_key: server.api_key || undefined,
+        source_id: server.source_id || undefined,
+        guide_source_id: server.guide_source_id || undefined,
+      })
+      if (!result.success) {
+        setTestResult({ success: false, message: result.error || "Connection failed" })
+      } else if (result.ids_checked) {
+        const names = [result.source_name, result.guide_source_name].filter(Boolean).join(", ")
+        setTestResult({ success: true, message: names ? `Connected to Silo (${names})` : "Connected to Silo" })
+      } else {
+        setTestResult({
+          success: true,
+          message: "API key accepted. This key cannot read sources, so the two IDs were not checked.",
+        })
+      }
+    } catch (err) {
+      setTestResult({
+        success: false,
+        message: err instanceof Error ? err.message : "Connection test failed",
+      })
+    }
+  }
+
+  return (
+    <div className="rounded-lg border p-4 space-y-4">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 flex-1">
+          <Input
+            id={`${idPrefix}-name`}
+            className="max-w-56"
+            value={server.name ?? ""}
+            onChange={(e) => onChange({ ...server, name: e.target.value })}
+            placeholder={`Server ${index + 1} name (optional)`}
+          />
+        </div>
+        <div className="flex items-center gap-2">
+          <Button
+            onClick={handleTest}
+            variant="outline"
+            size="sm"
+            disabled={testSilo.isPending || !server.url || !server.api_key}
+          >
+            {testSilo.isPending ? (
+              <LoaderCircle className="h-4 w-4 mr-1 animate-spin" />
+            ) : (
+              <TestTube className="h-4 w-4 mr-1" />
+            )}
+            Test
+          </Button>
+          {removable && (
+            <Button onClick={onRemove} variant="outline" size="sm">
+              <Trash2 className="h-4 w-4" />
+            </Button>
+          )}
+        </div>
+      </div>
+      {testResult && (
+        testResult.success ? (
+          <Badge variant="success" className="gap-1">
+            <CircleCheckBig className="h-3 w-3" /> {testResult.message}
+          </Badge>
+        ) : (
+          <Badge variant="destructive" className="gap-1">
+            <CircleX className="h-3 w-3" /> {testResult.message}
+          </Badge>
+        )
+      )}
+
+      <div className="space-y-2">
+        <Label htmlFor={`${idPrefix}-url`}>URL</Label>
+        <Input
+          id={`${idPrefix}-url`}
+          value={server.url ?? ""}
+          onChange={(e) => onChange({ ...server, url: e.target.value })}
+          placeholder="http://silo:8096"
+        />
+      </div>
+
+      <div className="space-y-2">
+        <Label htmlFor={`${idPrefix}-key`}>API Key</Label>
+        <Input
+          id={`${idPrefix}-key`}
+          type="password"
+          value={server.api_key ?? ""}
+          onChange={(e) => onChange({ ...server, api_key: e.target.value })}
+          placeholder="Leave as-is to keep current"
+        />
+        <p className="text-xs text-muted-foreground">
+          A key with the <code className="px-1 rounded bg-muted">admin:tv:refresh</code> scope is enough.
+        </p>
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="space-y-2">
+          <Label htmlFor={`${idPrefix}-source`}>Live Source ID</Label>
+          <Input
+            id={`${idPrefix}-source`}
+            value={server.source_id ?? ""}
+            onChange={(e) => onChange({ ...server, source_id: e.target.value || null })}
+            placeholder="Playlist source that reads Dispatcharr"
+          />
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor={`${idPrefix}-guide`}>Guide Source ID</Label>
+          <Input
+            id={`${idPrefix}-guide`}
+            value={server.guide_source_id ?? ""}
+            onChange={(e) => onChange({ ...server, guide_source_id: e.target.value || null })}
+            placeholder="XMLTV guide source"
+          />
+        </div>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        The IDs are the <code className="px-1 rounded bg-muted">id</code> values Silo lists at{" "}
+        <code className="px-1 rounded bg-muted">/api/v2/admin/tv/sources</code> and{" "}
+        <code className="px-1 rounded bg-muted">/api/v2/admin/tv/guide-sources</code>. Leave one empty to skip
+        that refresh.
+      </p>
+    </div>
+  )
+}
+
+function SiloForm({ initial }: { initial: SiloSettings }) {
+  const updateSilo = useUpdateSiloSettings()
+  const [enabled, setEnabled] = useState(initial.enabled)
+  const [servers, setServers] = useState<SiloServer[]>(
+    initial.servers.length > 0 ? initial.servers : [{ ...EMPTY_SILO_SERVER }]
+  )
+
+  const handleSave = async () => {
+    try {
+      // Drop rows the user added but never filled in
+      await updateSilo.mutateAsync({
+        enabled,
+        servers: servers.filter((s) => s.url),
+      })
+      toast.success("Silo settings saved")
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to save")
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <div className="flex items-center justify-between">
+          <CardTitle>Silo</CardTitle>
+          <Button
+            onClick={() => setServers([...servers, { ...EMPTY_SILO_SERVER }])}
+            variant="outline"
+            size="sm"
+          >
+            <Plus className="h-4 w-4 mr-1" /> Add Server
+          </Button>
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <div className="flex items-center gap-2">
+          <Switch checked={enabled} onCheckedChange={setEnabled} />
+          <Label>Enable Silo Integration</Label>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          After each generation, refreshes the live source's channels and then the guide. Silo holds
+          back a refresh that drops most of a lineup at once; turn on the source's{" "}
+          <code className="px-1 rounded bg-muted">changes_heavily</code> setting in Silo if event channels come
+          and go in large numbers.
+        </p>
+
+        {servers.map((server, i) => (
+          <SiloServerRow
+            key={i}
+            index={i}
+            server={server}
+            onChange={(updated) => setServers(servers.map((s, j) => (j === i ? updated : s)))}
+            onRemove={() => setServers(servers.filter((_, j) => j !== i))}
+            removable={servers.length > 1}
+          />
+        ))}
+
+        <SaveButton onClick={handleSave} pending={updateSilo.isPending} />
+      </CardContent>
+    </Card>
+  )
+}
+
 export function MediaServersTab() {
   return (
     <>
@@ -896,6 +1117,7 @@ export function MediaServersTab() {
       <JellyfinCard />
       <ChannelsDVRCard />
       <PlexCard />
+      <SiloCard />
     </>
   )
 }
