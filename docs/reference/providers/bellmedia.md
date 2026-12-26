@@ -33,6 +33,12 @@ TSN's country flags. Games with unresolved participants are omitted until both
 teams are known. Bell Media reports all tournament rounds as season type 8;
 Teamarr leaves the season type unspecified for those games.
 
+World Juniors is an under-20 tournament, and TSN names its teams only by
+country ("Sweden", "Finland"). A stream that names an age group is refused
+unless the game carries the same one, so Teamarr treats every World Juniors
+game as U20: a stream may say "Sweden vs Finland U20" or "Sweden vs Finland",
+and both match. A stream naming another age group (U18) does not.
+
 Team locations from competitor and event data are retained for team matching.
 They are not used as venue cities: Bell Media often omits venues, and a team's
 location does not establish where a particular game is played.

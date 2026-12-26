@@ -507,22 +507,40 @@ def _age_groups(*texts: str | None) -> frozenset[int]:
     return frozenset(found)
 
 
+# A competition whose every team is one age group, where neither the team
+# names nor the league code says so (#1397). The World Juniors is under-20
+# hockey and TSN names its teams "Sweden" and "Finland"; a stream writing
+# "Sweden - Finland U20 Men" named a group no event carried and was refused
+# for the whole tournament. Add a league here only when the whole league is
+# one age group; a junior league with an age RANGE (OHL, CHL: 16-20) has no
+# single number to give and stays out.
+_LEAGUE_AGE_GROUPS: dict[str, frozenset[int]] = {
+    "iihf_juniors": frozenset({20}),
+}
+
+
 def _event_age_groups(league: str | None, event) -> frozenset[int]:
     """The age groups an event carries: in its teams' names, its own name, or its league code.
 
     ESPN writes youth sides with the marker ("England U21", "Arsenal U21") and
     names youth competitions with it (``fifa.world.u20``, ``uefa.euro_u21``).
+    A league that is one age group without saying so in any of those is in
+    ``_LEAGUE_AGE_GROUPS``.
     """
     home, away = getattr(event, "home_team", None), getattr(event, "away_team", None)
-    return _age_groups(
+    event_league = getattr(event, "league", None) or ""
+    found = _age_groups(
         getattr(event, "name", None),
         getattr(home, "name", None),
         getattr(home, "short_name", None),
         getattr(away, "name", None),
         getattr(away, "short_name", None),
         re.sub(r"[._]", " ", league or ""),
-        re.sub(r"[._]", " ", getattr(event, "league", None) or ""),
+        re.sub(r"[._]", " ", event_league),
     )
+    for code in (league, event_league):
+        found = found | _LEAGUE_AGE_GROUPS.get(code or "", frozenset())
+    return found
 
 
 def _stated_start_gap_hours(ctx: "MatchContext", event) -> float:

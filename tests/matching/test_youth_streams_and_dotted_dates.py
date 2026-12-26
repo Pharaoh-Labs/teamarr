@@ -192,6 +192,64 @@ class TestAgeGroups:
         assert _event_age_groups("fifa.world.u20", plain) == {20}
         assert _event_age_groups("nhl", _event("e", KNIGHTS, CANADIENS, _at(TODAY))) == set()
 
+    def test_a_league_that_is_one_age_group_without_saying_so(self):
+        """World Juniors (#1397): TSN's teams are "Sweden" and "Finland", the code has no age."""
+        sweden = _team("Sweden", "Sweden", "SWE", league="iihf_juniors")
+        finland = _team("Finland", "Finland", "FIN", league="iihf_juniors")
+        game = _event("wj", sweden, finland, _at(TODAY), league="iihf_juniors")
+        assert _event_age_groups("iihf_juniors", game) == {20}
+        # A senior league with the same bare country names gains nothing.
+        senior = _event("e", sweden, finland, _at(TODAY))
+        assert _event_age_groups("nhl", senior) == set()
+
+    def test_a_junior_league_with_an_age_range_is_not_one_age_group(self):
+        london = _team("London Knights", "Knights", "LDN", league="ohl")
+        game = _event("ohl", london, london, _at(TODAY), league="ohl")
+        assert _event_age_groups("ohl", game) == set()
+
+
+class TestWorldJuniorsStreams:
+    """The U20 gate refused every game of a tournament that is entirely U20 (#1397)."""
+
+    SWEDEN = _team("Sweden", "Sweden", "SWE", league="iihf_juniors")
+    FINLAND = _team("Finland", "Finland", "FIN", league="iihf_juniors")
+
+    def _game(self, eid, home, away):
+        return _event(eid, home, away, _at(TODAY, 19), league="iihf_juniors")
+
+    def test_a_u20_stream_reaches_its_game(self):
+        """The reporter's stream, written with a separator the classifier knows."""
+        game = self._game("se-fi", self.SWEDEN, self.FINLAND)
+        result = _match(
+            f"FI|MAX 4 - Sweden vs Finland U20 Men | Group Stage · 09:00 PM CET {TODAY:%d/%m}",
+            [game],
+            league="iihf_juniors",
+        )
+        assert result.is_matched and result.event.id == "se-fi"
+
+    def test_a_u20_stream_with_both_sides_marked(self):
+        game = self._game("se-fi", self.SWEDEN, self.FINLAND)
+        result = _match("World Juniors: Sweden U20 v Finland U20", [game], league="iihf_juniors")
+        assert result.is_matched and result.event.id == "se-fi"
+
+    def test_another_game_that_day_is_not_taken(self):
+        """The gate only opens the age; the teams still pick the game."""
+        result = _match(
+            "Czech Republic vs Norway U20 Men (World Juniors)",
+            [self._game("se-fi", self.SWEDEN, self.FINLAND)],
+            league="iihf_juniors",
+        )
+        assert not result.is_matched
+
+    def test_another_age_group_is_still_refused(self):
+        game = self._game("se-fi", self.SWEDEN, self.FINLAND)
+        assert not _match("Sweden U18 v Finland U18", [game], league="iihf_juniors").is_matched
+
+    def test_a_stream_without_an_age_group_is_unchanged(self):
+        canada = _team("Canada", "Canada", "CAN", league="iihf_juniors")
+        game = self._game("ca-ch", canada, self.SWEDEN)
+        assert _match("Canada vs Sweden", [game], league="iihf_juniors").is_matched
+
 
 class TestYouthStreamsStayOffSeniorGames:
     def test_the_same_day_nhl_game_is_refused(self):
