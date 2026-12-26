@@ -450,6 +450,14 @@ LEAGUE_HINT_PATTERNS: list[tuple[str, str | list[str]]] = [
     # Use \b word boundary instead of ^ to match after channel prefixes like "03: "
     (r"\befl[:\s-]", ["eng.2", "eng.3", "eng.4", "eng.fa"]),
     (r"\benglish\s+football\s+league[:\s-]", ["eng.2", "eng.3", "eng.4", "eng.fa"]),
+    # World Juniors before every EFL line (teamarr-oeb4): the tournament's
+    # own name ends in "Championship", and the bare pattern below took
+    # "IIHF World Junior Championship: Sweden vs Finland" for an EFL game.
+    # The matcher routes on this hint, so the iihf_juniors game was never
+    # looked at. Only the junior tournament is claimed: a bare "IIHF" or
+    # "World Championship" is the senior tournament, which has no league
+    # here, and hinting it here would seat a senior game on a junior one.
+    (r"\bworld\s+junior(?:s|'s)?(?:\s+(?:ice\s+)?hockey)?\s+championships?\b", "iihf_juniors"),
     # Specific EFL divisions
     (r"\befl\s+championship[:\s-]", "eng.2"),
     (r"\bchampionship[:\s-]", "eng.2"),
