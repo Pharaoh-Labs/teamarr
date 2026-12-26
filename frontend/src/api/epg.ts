@@ -48,7 +48,6 @@ interface GenerationNoticeBase {
 export type GenerationNotice = GenerationNoticeBase & (
   | { kind: "source_missing"; source_id: number; removal_at: string | null }
   | { kind: "guide_failed"; source_id: number }
-  | { kind: "provider_failed" }
 )
 
 interface GenerationOutcome {

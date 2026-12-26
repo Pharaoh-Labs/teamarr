@@ -1,4 +1,11 @@
-"""Actionable generation notices from stored outcomes and current source state."""
+"""Actionable generation notices from stored outcomes and current source state.
+
+Only what the user can act on: a hand-made source missing from Dispatcharr,
+and a source whose guide read failed in the two most recent completed runs.
+A managed (auto-added) source is already disabled, revived or removed by the
+source lifecycle, so it is never listed. Sports provider failures are not
+listed either: a single failed request per run would hold the notice up.
+"""
 
 from collections import defaultdict
 from datetime import datetime
@@ -23,9 +30,8 @@ def _last_success(observations: list[Observation]) -> datetime | None:
 
 
 def get_generation_attention(conn: Connection) -> list[dict]:
-    """Return one notice per affected source or repeatedly failing sports provider."""
+    """Return one notice per hand-made source that is missing or failing its guide read."""
     guides: dict[int, list[Observation]] = defaultdict(list)
-    providers: dict[str, list[Observation]] = defaultdict(list)
     for run in get_recent_runs(conn, HISTORY_LIMIT, run_type="full_epg", status="completed"):
         finished_at = run.completed_at or run.started_at
         for group in run.extra_metrics.get("groups") or ():
@@ -33,28 +39,15 @@ def get_generation_attention(conn: Connection) -> list[dict]:
             if isinstance(ok, bool):
                 guides[group["id"]].append((ok, finished_at))
 
-        failed = {
-            key.split(":", 1)[0]
-            for key, count in (run.extra_metrics.get("provider_call_failures") or {}).items()
-            if count
-        }
-        succeeded = {
-            key.split(":", 1)[0]
-            for key, count in (run.extra_metrics.get("provider_calls") or {}).items()
-            if count
-        }
-        for provider in failed | succeeded:
-            providers[provider].append((provider not in failed, finished_at))
-
     policy = load_policy(conn)
     notices = []
     for source in get_generation_attention_sources(conn):
         source_id = source["id"]
         if source["source_missing"]:
             seen = parse_db_timestamp(source["source_last_seen"])
-            deadline = None
-            if not source["managed"] and not source["is_channel_source"]:
-                deadline = policy.missing_removal_deadline(seen)
+            deadline = (
+                policy.missing_removal_deadline(seen) if not source["is_channel_source"] else None
+            )
             notices.append(
                 {
                     "kind": "source_missing",
@@ -71,16 +64,6 @@ def get_generation_attention(conn: Connection) -> list[dict]:
                     "source_id": source_id,
                     "name": source["name"],
                     "last_success_at": _last_success(guides[source_id]),
-                }
-            )
-
-    for provider, observations in sorted(providers.items()):
-        if _repeated_failure(observations):
-            notices.append(
-                {
-                    "kind": "provider_failed",
-                    "name": provider,
-                    "last_success_at": _last_success(observations),
                 }
             )
     return notices

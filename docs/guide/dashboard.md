@@ -33,12 +33,13 @@ During a run, **Generating…** appears, and the channel and match-rate values s
 
 ## Needs attention
 
-The Dashboard lists missed runs, missing sources, and repeated guide or sports data read failures.
+The Dashboard lists missed runs, missing hand-made sources, and repeated guide read failures.
 Guide failures can appear even when stream names still match games. Open the source to review its settings.
 For a read failure, Teamarr looks for a successful read in the ten most recent completed runs.
 A successful read clears the repeated failure notice.
 
 Missing sources show the last time Teamarr found them in Dispatcharr.
+Only sources you added yourself are listed. A source added by Automation is disabled, revived or removed for you.
 If automatic removal applies, the notice shows when the source first becomes eligible for removal.
 Teamarr removes it on a later run only if it is still missing. The notice clears when the source returns.
 

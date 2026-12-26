@@ -42,7 +42,7 @@ def get_stats():
     - Last 24 hour summary
     - Breakdown by run type
     - Generation health: last success, unresolved attempt, and schedule status
-    - Generation notices for repeated guide or provider failures and missing sources
+    - Generation notices for repeated guide failures and missing hand-made sources
     """
 
     with get_db() as conn:

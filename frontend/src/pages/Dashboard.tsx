@@ -70,7 +70,7 @@ export function Dashboard() {
       {/* Generation History — full pipeline runs (matching, channels, EPG) */}
       {runs.length > 0 && (
         <div>
-          <h2 id="generation-history" className="mb-3 scroll-mt-24 text-lg font-semibold">Generation History</h2>
+          <h2 className="text-lg font-semibold mb-3">Generation History</h2>
           <div className="border rounded-lg overflow-hidden">
             <RunHistoryTable runs={visibleRuns} onFixStream={matcher.handleOpen} />
           </div>

@@ -15,11 +15,6 @@ const noticeCopy = {
     effect: "Guide-based matching can miss games even when stream names still match.",
     action: "Review source settings",
   },
-  provider_failed: {
-    title: "Sports data requests failed repeatedly",
-    effect: "Schedules or game details from this provider can be incomplete.",
-    action: "Review Generation History",
-  },
 }
 
 export function GenerationAttention({
@@ -55,10 +50,9 @@ export function GenerationAttention({
         )}
         {notices.map((notice) => {
           const { title, effect, action } = noticeCopy[notice.kind]
-          const isProvider = notice.kind === "provider_failed"
           return (
-            <li key={isProvider ? `provider:${notice.name}` : notice.source_id} className="py-2">
-              <h3 className="font-medium">{title}: {isProvider ? notice.name.toUpperCase() : notice.name}</h3>
+            <li key={notice.source_id} className="py-2">
+              <h3 className="font-medium">{title}: {notice.name}</h3>
               <p className="text-muted-foreground">{effect}</p>
               <p className="text-muted-foreground">
                 {notice.kind === "source_missing" ? "Last seen" : "Last successful read"}: {lastSuccess(notice.last_success_at)}
@@ -66,11 +60,7 @@ export function GenerationAttention({
               {notice.kind === "source_missing" && notice.removal_at && (
                 <p className="text-muted-foreground">Eligible for automatic removal on {formatDateTime(notice.removal_at)}.</p>
               )}
-              {isProvider ? (
-                <a className={actionClass} href="#generation-history">{action}</a>
-              ) : (
-                <Link className={actionClass} to={`/sources/${notice.source_id}`}>{action}</Link>
-              )}
+              <Link className={actionClass} to={`/sources/${notice.source_id}`}>{action}</Link>
             </li>
           )
         })}
