@@ -39,6 +39,13 @@ unless the game carries the same one, so Teamarr treats every World Juniors
 game as U20: a stream may say "Sweden vs Finland U20" or "Sweden vs Finland",
 and both match. A stream naming another age group (U18) does not.
 
+The tournament's own name ends in "Championship", and a bare "Championship"
+is the EFL's league hint. "IIHF World Junior Championship: Sweden vs
+Finland" was therefore taken for an English league game. "World Junior(s)
+(Ice Hockey) Championship(s)" is now named ahead of it and hints World
+Juniors. "IIHF World Championship" (the senior tournament) is not claimed:
+it has no league here, and it keeps the hints it had.
+
 Team locations from competitor and event data are retained for team matching.
 They are not used as venue cities: Bell Media often omits venues, and a team's
 location does not establish where a particular game is played.
