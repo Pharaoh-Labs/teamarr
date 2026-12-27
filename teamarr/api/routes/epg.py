@@ -344,6 +344,11 @@ def generate_epg_stream():
         finally:
             progress_queue.put({"_done": True})
 
+    # The first frame is read here, before the worker exists (#1164): the
+    # generator below runs only once the response is iterated, and a worker
+    # that has finished by then left "complete" as the first frame.
+    initial_status = get_status()
+
     # Start generation thread IMMEDIATELY (before returning response)
     # This ensures generation runs even if client doesn't read SSE stream
     generation_thread = threading.Thread(target=run_generation, daemon=True)
@@ -351,8 +356,8 @@ def generate_epg_stream():
 
     def generate():
         """Generator function for SSE stream."""
-        # Send initial status immediately
-        yield f"data: {json.dumps(get_status())}\n\n"
+        # The status as it was when the generation started
+        yield f"data: {json.dumps(initial_status)}\n\n"
 
         # Stream progress updates
         while True:
