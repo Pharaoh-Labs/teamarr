@@ -6,7 +6,7 @@ nav_order: 1
 
 # Supported Sports & Leagues
 
-Teamarr supports **182 pre-configured leagues** across 16 sports, plus **~228 dynamically discovered soccer leagues** from ESPN. Most pre-configured leagues have full support (team import + event matching) — see the Support Levels table below for the event-only exceptions. Discovered leagues support event matching only.
+Teamarr supports **181 pre-configured leagues** across 16 sports, plus **~228 dynamically discovered soccer leagues** from ESPN. Most pre-configured leagues have full support (team import + event matching) — see the Support Levels table below for the event-only exceptions. Discovered leagues support event matching only.
 
 ## Support Levels
 
@@ -376,7 +376,6 @@ The three international leagues filter ESPN's daily cricket score panel by forma
 | Women's Rugby World Cup | `wrwc` | ESPN |
 | Six Nations | `6n` | ESPN |
 | The Rugby Championship | `trc` | ESPN |
-| Nations Championship | `natchamp` | ESPN |
 | Super Rugby Pacific | `srp` | ESPN |
 | United Rugby Championship | `urc` | ESPN |
 | Gallagher Premiership | `prem` | ESPN |

@@ -253,7 +253,7 @@ def test_upgrade_gives_a_discovered_source_a_sibling_per_other_account(db):  # n
         ).fetchall()
         version = conn.execute("SELECT schema_version FROM settings").fetchone()[0]
     assert [(s[0], s[1]) for s in scans] == [(5, 4)]  # history stays with the original
-    assert version == 105
+    assert version == 106
 
 
 def test_upgrade_is_safe_to_run_again(db):  # noqa: F811
