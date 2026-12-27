@@ -258,6 +258,43 @@ def test_sse_emits_initial_progress_and_final_frames(isolated_db, monkeypatch):
     }
 
 
+def test_sse_first_frame_is_starting_when_the_worker_has_already_finished(
+    isolated_db, monkeypatch
+):
+    """A worker that ends before the response is read still gets a 'starting' frame (#1164).
+
+    The worker runs to its end inside ``start()``, so it has always finished
+    before the stream's first frame is produced: no timing is involved.
+    """
+
+    def fake(db_factory, dispatcharr_client, progress_callback, manual=False):
+        progress_callback("teams", 5, "Processing teams...", 0, 0, "")
+        return _success_result()
+
+    class _InlineThread:
+        def __init__(self, target, daemon=None):
+            self._target = target
+
+        def start(self):
+            self._target()
+
+        def join(self, timeout=None):
+            pass
+
+    monkeypatch.setattr("teamarr.api.routes.epg.run_full_generation", fake)
+    monkeypatch.setattr("teamarr.api.routes.epg.threading.Thread", _InlineThread)
+
+    with client.stream("GET", "/api/v1/epg/generate/stream") as resp:
+        body = "".join(resp.iter_text())
+
+    payloads = _sse_payloads(body)
+    assert payloads[0]["status"] == "starting"
+    assert payloads[0]["in_progress"] is True
+    assert payloads[1]["phase"] == "teams"
+    assert payloads[-1]["status"] == "complete"
+    assert payloads[-1]["in_progress"] is False
+
+
 def test_sse_every_frame_carries_the_full_status_dict(isolated_db, monkeypatch):
     def fake(db_factory, dispatcharr_client, progress_callback, manual=False):
         progress_callback("saving", 95, "Saving XMLTV...", 0, 0, "")
