@@ -460,6 +460,15 @@ def _run_migrations(conn: sqlite3.Connection) -> None:
         _advance_version(conn, 105, "source candidates per M3U account")
         current_version = 105
 
+    if current_version < 106:
+        _apply_migration(
+            conn,
+            106,
+            "remove the Nations Championship league: ESPN stopped serving rugby/17567",
+            _migrate_v106_remove_natchamp,
+        )
+        current_version = 106
+
 
 # =============================================================================
 # Migration helpers
@@ -3125,11 +3134,31 @@ def _migrate_v102_remove_lfa(conn: sqlite3.Connection) -> None:
     cards surface only in the ``mma/other`` bucket, after the fact, so the
     league could never create a channel ahead of a stream. ``INSERT OR
     REPLACE`` in schema.sql never deletes, so existing installs drop the row
-    here, along with any subscription to it and its cache rows. Managed
+    here (``_remove_league``).
+    """
+    _remove_league(conn, "lfa")
+
+
+def _migrate_v106_remove_natchamp(conn: sqlite3.Connection) -> None:
+    """Remove the Nations Championship rugby league (#1377).
+
+    ESPN still lists ``rugby/17567`` in its league directory and refuses every
+    request for it: scoreboard, teams, events and the website feed hold no
+    game of the 2026 edition, which ended on 2026-11-29. The next edition is
+    expected in 2028; TheSportsDB (premium) carries the competition as league
+    5852 and is the route to check when it is added back.
+    """
+    _remove_league(conn, "natchamp")
+
+
+def _remove_league(conn: sqlite3.Connection, code: str) -> None:
+    """Drop a league row, every subscription to it and its cache rows.
+
+    ``INSERT OR REPLACE`` in schema.sql never deletes, so a league taken out
+    of it stays on existing installs until a migration removes it. Managed
     channels are left to retire on their own schedule. Re-running changes
     nothing.
     """
-    code = "lfa"
     for table, column in (
         ("sports_subscription", "leagues"),
         ("sports_subscription", "auto_source_leagues"),
