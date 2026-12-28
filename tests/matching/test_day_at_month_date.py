@@ -16,10 +16,18 @@ Both are fixed in the normalizer by masking "DD @ Mon" as a date (which also
 removes the stray "@") and tightening the month names to bounded abbreviations.
 """
 
-from datetime import date
 
 from teamarr.consumers.matching.classifier import classify_stream
 from teamarr.consumers.matching.normalizer import normalize_stream
+
+
+def _month_day(value):
+    """The month and day read from the name.
+
+    The year is inferred from today (a date more than 180 days back is read as
+    next year's), so pinning it to the current year failed every 28-31 December.
+    """
+    return (value.month, value.day)
 
 
 class TestDayAtMonthDate:
@@ -28,7 +36,7 @@ class TestDayAtMonthDate:
     def test_month_named_team_not_eaten_by_date(self):
         # "Marauders" must not be read as "Mar" + day 30.
         norm = normalize_stream("Daytona Tortugas at Bradenton Marauders 30 @ Jun 06:30 PM ET")
-        assert norm.extracted_date == date(date.today().year, 6, 30)
+        assert _month_day(norm.extracted_date) == (6, 30)
 
     def test_full_milb_stream_classifies_correctly(self):
         c = classify_stream(
@@ -38,14 +46,14 @@ class TestDayAtMonthDate:
         # The real " at " matchup separator wins now that the stray "@" is masked.
         assert c.team1 and c.team1.endswith("Daytona Tortugas")
         assert c.team2 == "Bradenton Marauders"
-        assert c.normalized.extracted_date == date(date.today().year, 6, 30)
+        assert _month_day(c.normalized.extracted_date) == (6, 30)
 
     def test_non_month_team_unaffected(self):
         c = classify_stream(
             "MiLB 17: MiLB AA 04: Erie SeaWolves at Akron RubberDucks 30 @ Jun 06:35 PM ET"
         )
         assert c.team2 == "Akron RubberDucks"
-        assert c.normalized.extracted_date == date(date.today().year, 6, 30)
+        assert _month_day(c.normalized.extracted_date) == (6, 30)
 
 
 class TestNoRegressions:
