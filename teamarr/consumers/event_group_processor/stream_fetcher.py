@@ -9,6 +9,11 @@ from teamarr.services.stream_filter import FilterResult, StreamFilter, StreamFil
 
 logger = logging.getLogger(__name__)
 
+# (source id, account id) pairs already warned about in this process: a source
+# bound to an account Dispatcharr no longer lists says so once, not once a run
+# (#1405, the #1344 warn-once rule).
+_gone_account_warned: set[tuple[int, int]] = set()
+
 
 def stream_m3u_group(stream: Any, group_names: dict[int, str]) -> tuple[int | None, str | None]:
     """The stream's M3U group id and name, for exception keyword sources (#893).
@@ -229,13 +234,16 @@ class StreamFetcher:
                 and account_names
                 and group.m3u_account_id not in account_names
             ):
-                logger.warning(
+                warned = (group.id, group.m3u_account_id)
+                logger.log(
+                    logging.DEBUG if warned in _gone_account_warned else logging.WARNING,
                     "[EVENT_EPG] Source %r (id=%s) is bound to M3U account %s, which "
                     "Dispatcharr no longer lists - reading the whole group this run",
                     group.name,
                     group.id,
                     group.m3u_account_id,
                 )
+                _gone_account_warned.add(warned)
                 streams = m3u_manager.list_streams(group_id=group.m3u_group_id)
 
             # Convert to dicts for matcher (sorted by name for consistent order)

@@ -35,6 +35,11 @@ from teamarr.database.groups import (
     set_group_enabled,
     update_group,
 )
+from teamarr.database.missing_accounts import (
+    get_missing_accounts,
+    keep_missing_account,
+    remove_missing_account,
+)
 from teamarr.database.settings import get_display_settings
 from teamarr.database.source_candidates import dismiss_candidate_for_source
 from teamarr.database.source_league_shares import get_group_league_shares
@@ -1349,6 +1354,52 @@ def list_stale_groups() -> list[dict]:
 
     with get_db() as conn:
         return get_stale_groups(conn)
+
+
+@router.get("/missing-accounts")
+def list_missing_accounts() -> list[dict]:
+    """List M3U accounts gone from Dispatcharr whose sources read nothing (#1405).
+
+    An account appears once it has been absent from Dispatcharr's account list
+    for several generation runs in a row. Each entry carries the account's
+    sources and whether the user already chose to keep them.
+    """
+
+    with get_db() as conn:
+        return get_missing_accounts(conn)
+
+
+@router.post("/missing-accounts/{account_id}/keep")
+def keep_missing_account_sources(account_id: int) -> dict:
+    """Keep an absent account's sources and stop asking about them.
+
+    The sources stay listed as missing their account, so they can still be
+    removed later.
+    """
+
+    with get_db() as conn:
+        kept = keep_missing_account(conn, account_id)
+        conn.commit()
+    return {"success": True, "kept": kept}
+
+
+@router.delete("/missing-accounts/{account_id}")
+def remove_missing_account_sources(account_id: int) -> dict:
+    """Delete an absent account's sources and its discovery suggestions.
+
+    Only sources flagged as reading nothing are deleted; generation retires
+    channels left empty, as with a single source delete.
+    """
+
+    with get_db() as conn:
+        result = remove_missing_account(conn, account_id)
+        conn.commit()
+    if not result.pop("found"):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"M3U account {account_id} is not recorded as gone from Dispatcharr",
+        )
+    return {"success": True, **result}
 
 
 @router.get("/{group_id}", response_model=GroupResponse)

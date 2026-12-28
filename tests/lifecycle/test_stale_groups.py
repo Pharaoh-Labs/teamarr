@@ -439,7 +439,7 @@ def test_stale_account_id_auto_healed(monkeypatch):
 
     fake_m3u = SimpleNamespace(
         list_groups=lambda: [SimpleNamespace(id=10, name="live-10")],
-        list_accounts=lambda: [SimpleNamespace(id=7, name="Provider A")],
+        list_accounts=lambda include_custom=False: [SimpleNamespace(id=7, name="Provider A")],
     )
     fake = SimpleNamespace(m3u=fake_m3u)
     monkeypatch.setattr(reconciliation, "get_dispatcharr_connection", lambda db_factory=None: fake)
