@@ -822,6 +822,7 @@ CREATE TABLE IF NOT EXISTS event_epg_groups (
     -- seen" hint, source_missing=1 marks it stale.
     source_last_seen TIMESTAMP,              -- Last time the M3U source group was found in Dispatcharr
     source_missing INTEGER DEFAULT 0,        -- 1 = source channel-group no longer exists (stale)
+    account_missing INTEGER DEFAULT 0,       -- 1 = its M3U account has been gone from Dispatcharr for several runs and it reads nothing (#1405); never read by the missing-days delete
 
     -- Processing Stats (updated by EPG generation)
     last_refresh TIMESTAMP,                  -- Last successful EPG refresh
@@ -930,6 +931,17 @@ CREATE TABLE IF NOT EXISTS source_folders (
 
 -- (#1110) One-level undo for the arrangement actions (auto-arrange, remove all
 -- folders): the folders and every source's folder/position before the action.
+-- M3U accounts a source is bound to that Dispatcharr no longer lists (#1405).
+-- absent_runs counts successful account-list reads in a row without the
+-- account; the row goes when the account is listed again. No account name is
+-- stored: it is read from the sources' m3u_account_name.
+CREATE TABLE IF NOT EXISTS m3u_account_absences (
+    m3u_account_id INTEGER PRIMARY KEY,
+    absent_runs INTEGER NOT NULL DEFAULT 0,
+    first_absent_at TIMESTAMP,
+    dismissed_at TIMESTAMP                   -- the user chose to keep its sources: do not ask again
+);
+
 CREATE TABLE IF NOT EXISTS source_arrangement_undo (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     payload JSON NOT NULL,

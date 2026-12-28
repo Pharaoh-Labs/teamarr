@@ -13,6 +13,8 @@ import { useDateFormat } from "@/hooks/useDateFormat"
 import { getStaleGroups } from "@/api/groups"
 import { SuggestedSources } from "@/components/SuggestedSources"
 import { AutoSourceToggles } from "@/components/AutoSourceToggles"
+import { MissingAccountList } from "@/components/MissingAccounts"
+import { useMissingAccounts } from "@/hooks/useMissingAccounts"
 
 type LeagueName = (slug: string) => string
 
@@ -176,12 +178,14 @@ function RemoveMissing() {
     }
   }
 
+  const { data: missingAccounts = [] } = useMissingAccounts()
+  const accountGone = missingAccounts.reduce((sum, a) => sum + a.sources.length, 0)
   const n = staleGroups.length
   return (
     <CollapsibleSection
       title="Remove"
       icon={<Trash2 className="h-4 w-4" />}
-      count={n > 0 ? `(${n} missing)` : undefined}
+      count={n + accountGone > 0 ? `(${n + accountGone} missing)` : undefined}
       variant="subsection"
       persistKey="sources.automation.remove"
     >
@@ -200,6 +204,13 @@ function RemoveMissing() {
           min={0}
           onSave={(n) => save({ source_missing_delete_days: n })}
         />
+        <p className="text-xs text-muted-foreground">
+          An M3U account removed from Dispatcharr leaves its groups behind, empty. Once an account
+          has been gone for three runs in a row, its sources that read nothing are listed here and
+          you are asked whether to remove them. They are never removed on their own, whatever the
+          number of days above.
+        </p>
+        <MissingAccountList />
         {n === 0 ? (
           <p className="text-sm text-muted-foreground">
             Every source's group is present in Dispatcharr.

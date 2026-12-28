@@ -144,6 +144,13 @@ A provider that deletes a group and recreates it gives it a new ID in Dispatchar
 
 **Delete a source whose group has been missing for N days** is the one rule that applies to sources you made yourself. It is **0 (never) by default**, because deleting a source drops its league scope, keywords and overrides. Set it to a number of days and a missing hand-made source is deleted on its own once it has been missing that long, counted from the last run that saw its group. Discovered sources follow the Retire rules instead. A deleted source's group is not suggested straight back; it counts as dismissed.
 
+**An M3U account removed from Dispatcharr.** Dispatcharr keeps a removed account's groups, empty, so its sources still have a group and are not *missing* in the sense above; they simply read nothing. Each generation run also checks that the account every source is bound to is still in Dispatcharr. Once an account has been gone for **three runs in a row**, its sources that read nothing are marked **Account gone** in the table and the page asks, at the top, whether to remove them:
+
+- **Remove** deletes those sources and discards the account's suggestions, so the account starts fresh if you add it again. Channels left without streams are retired at the next run.
+- **Keep** hides the question. The sources stay marked and stay listed here with the same remove action, so the choice can be changed at any time.
+
+These sources are never removed on their own: the days setting above does not apply to them. A source in a group that another account still carries keeps reading that account's streams and is left out. An account that is deleted and added again under the same name is repaired instead (next section) and is never counted as gone; an account that comes back and later goes again is asked about again. A run that cannot read Dispatcharr's account list counts nothing.
+
 ## Re-imported M3U Accounts
 
 Deleting and re-adding an M3U account in Dispatcharr gives it a **new account ID**, which leaves every source that was bound to it pointing at an ID that no longer exists — the source looks configured but resolves to zero streams. Teamarr repairs this on its own: each generation run re-resolves a source's stored account ID against the live M3U accounts and, when the account name still matches, updates the source to the new ID. The Streams view also falls back to showing the group's streams unfiltered while the stored ID is stale, so a re-imported account never leaves the source looking empty.

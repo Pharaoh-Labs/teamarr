@@ -39,6 +39,10 @@ def detect_stale_groups(db_factory: Any) -> list[dict]:
         mark_group_source_missing,
         mark_group_source_seen,
     )
+    from teamarr.database.missing_accounts import (
+        flag_account_missing_sources,
+        record_account_presence,
+    )
     from teamarr.database.source_candidates import account_key, binding_conflicts
 
     conn_dc = get_dispatcharr_connection(db_factory=db_factory)
@@ -65,8 +69,10 @@ def detect_stale_groups(db_factory: Any) -> list[dict]:
     for g in live_groups:
         ids_by_name.setdefault(g.name, []).append(g.id)
 
+    # The custom account is included: a source bound to it must never read as
+    # bound to an account that is gone (#1405).
     try:
-        live_accounts = conn_dc.m3u.list_accounts()
+        live_accounts = conn_dc.m3u.list_accounts(include_custom=True)
         account_ids_by_name = {a.name: a.id for a in live_accounts}
         account_names_by_id = {a.id: a.name for a in live_accounts}
     except Exception:
@@ -183,6 +189,16 @@ def detect_stale_groups(db_factory: Any) -> list[dict]:
             else:
                 mark_group_source_missing(conn, row["id"])
         _delete_long_missing(conn, load_policy(conn))
+        # Accounts gone from Dispatcharr (#1405). Counted only on a list that
+        # was read and is not empty; after the heals above, so an account
+        # re-imported under its old name is never counted.
+        if account_names_by_id:
+            record_account_presence(
+                conn, set(account_names_by_id), {n for n in account_ids_by_name if n}
+            )
+            flag_account_missing_sources(
+                conn, {g.id for g in live_groups if getattr(g, "m3u_accounts", ())}
+            )
         stale = get_stale_groups(conn)
 
     if stale:

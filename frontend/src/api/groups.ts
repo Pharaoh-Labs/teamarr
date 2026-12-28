@@ -40,6 +40,37 @@ export async function getStaleGroups(): Promise<StaleGroup[]> {
   return api.get("/groups/stale")
 }
 
+/** An M3U account gone from Dispatcharr, with its sources that read nothing (#1405). */
+export interface MissingAccount {
+  account_id: number
+  account_name: string | null
+  absent_runs: number
+  first_absent_at: string | null
+  /** The user chose to keep the sources: listed, but no longer asked about. */
+  dismissed: boolean
+  sources: {
+    id: number
+    name: string
+    m3u_group_name: string | null
+    enabled: boolean
+    managed: boolean
+  }[]
+}
+
+export async function getMissingAccounts(): Promise<MissingAccount[]> {
+  return api.get("/groups/missing-accounts")
+}
+
+export async function keepMissingAccount(accountId: number): Promise<{ success: boolean }> {
+  return api.post(`/groups/missing-accounts/${accountId}/keep`, {})
+}
+
+export async function removeMissingAccount(
+  accountId: number
+): Promise<{ success: boolean; sources_removed: number; candidates_removed: number }> {
+  return api.delete(`/groups/missing-accounts/${accountId}`)
+}
+
 export async function createGroup(data: EventGroupCreate): Promise<EventGroup> {
   return api.post("/groups", data)
 }

@@ -77,6 +77,8 @@ import { useDateFormat } from "@/hooks/useDateFormat"
 import { getLeagues } from "@/api/teams"
 import { BulkEditDialog } from "./event-groups/BulkEditDialog"
 import { SourceAutomation } from "@/components/SourceAutomation"
+import { MissingAccountPrompt } from "@/components/MissingAccounts"
+import { useMissingAccounts } from "@/hooks/useMissingAccounts"
 import { getFailedReasonLabel, getLeagueDisplayName } from "@/lib/utils"
 
 // Helper to get display name (prefer display_name over name)
@@ -117,6 +119,12 @@ export function EventGroups() {
     queryFn: getStaleGroups,
   })
   const staleIds = useMemo(() => new Set(staleGroups.map((g) => g.id)), [staleGroups])
+  // Sources whose M3U account is gone from Dispatcharr (#1405).
+  const { data: missingAccounts = [] } = useMissingAccounts()
+  const accountGoneIds = useMemo(
+    () => new Set(missingAccounts.flatMap((a) => a.sources.map((s) => s.id))),
+    [missingAccounts],
+  )
   const toggleMutation = useToggleGroup()
   const previewMutation = usePreviewGroup()
   const clearCacheMutation = useClearGroupMatchCache()
@@ -604,6 +612,15 @@ export function EventGroups() {
               Source missing
             </Badge>
           )}
+          {accountGoneIds.has(group.id) && (
+            <Badge
+              variant="destructive"
+              className="text-xs"
+              title="This source's M3U account is no longer in Dispatcharr and it reads nothing. Remove it under Automation → Remove."
+            >
+              Account gone
+            </Badge>
+          )}
           {/* Regex badge */}
           {(group.custom_regex_teams_enabled ||
             group.custom_regex_date_enabled ||
@@ -939,6 +956,8 @@ export function EventGroups() {
         </div>
       </div>
 
+
+      <MissingAccountPrompt />
 
       <SourceAutomation leagueName={getLeagueDisplay} />
 
