@@ -9,6 +9,9 @@ where the full pipeline validated at ~90% match rate on 683 real streams.
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import pytest
+
+from teamarr.consumers.matching import normalizer
 from teamarr.consumers.matching.classifier import (
     CustomRegexConfig,
     StreamCategory,
@@ -26,6 +29,27 @@ from teamarr.utilities.fuzzy_match import normalize_text
 
 def setup_function():
     DetectionKeywordService.invalidate_cache()
+
+
+@pytest.fixture(autouse=True)
+def _year_less_dates_are_in_2026(monkeypatch):
+    """Pin the year a year-less stream date is read as.
+
+    The stream names here come from Wimbledon and the US Open of 2026 and
+    carry no year ("@ Jul 4 8:00 AM"), and the events sit on 2026 dates. The
+    normalizer infers the year from today and reads a date more than 180 days
+    back as next year's, so from the 181st day after each fixture the stream
+    no longer lined up with its own event. Fourteen feed tests failed that
+    way, a few more every week through the first half of the year.
+    """
+
+    def _in_2026(month, day):
+        try:
+            return date(2026, month, day)
+        except ValueError:
+            return None
+
+    monkeypatch.setattr(normalizer, "_infer_year_for_date", _in_2026)
 
 
 # ---------------------------------------------------------------------------
