@@ -35,6 +35,8 @@ The check only ever *rejects* a candidate; it never creates a match on its own. 
 
 Team streams get the same protection from their one name. A stream called `Florida Panthers` is the NHL club's full name, so it is only ever attached to NHL games — never to a Florida International Panthers football game, even though every word of the stream name appears in that team's name. Only a full team name is read this strictly: a bare `Panthers` or `Rangers` could be several teams, so it stays eligible everywhere and the games on the day decide.
 
+Two things keep a shortened name from being rejected by mistake. First, a school is one team even when ESPN spells it differently in each sport: Northern Michigan is `N Michigan` in football and `Northern Michigan` in hockey, and Massachusetts is `UMass` in football and `Massachusetts` in hockey. Teamarr treats the school's rows in every sport as the same team, so `UMASS at Arizona St.` finds the hockey game. Second, a stream that names its own sport is trusted over an abbreviated name: `Ice Hockey (M) N. Michigan at Wisconsin` is not rejected for hockey. Both apply only to shortened names. Two full team names from different sports, such as `Tampa Bay Rays at Detroit Red Wings`, are still never a fixture.
+
 {: .note }
 > This relies on the team cache, so it is inactive until your first cache refresh — and a stream naming teams from a league Teamarr hasn't cached is passed through to normal matching rather than rejected.
 

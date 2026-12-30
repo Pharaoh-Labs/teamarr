@@ -118,6 +118,11 @@ def clear_failed_matches_naming(
     the cache did not have before can only flip a verdict on a stream that
     could name it, so only those rows go. ``teams`` is the set difference of
     two ``read_team_identity_rows`` snapshots; an empty set clears nothing.
+
+    A team also flips verdicts on streams that name it through a sibling row
+    (#1408): a school's hockey row answers to the football spelling of its
+    name, so adding the hockey row can turn a cached failure on "UMass" into a
+    match. The siblings of an added row are cleared too, and only those.
     """
     if not teams:
         return 0
@@ -125,6 +130,7 @@ def clear_failed_matches_naming(
     from teamarr.consumers.stream_match_cache import StreamMatchCache
     from teamarr.database.connection import get_db
 
+    teams = set(teams) | sibling_rows(db_factory or get_db, teams)
     phrases: set[str] = set()
     codes: set[str] = set()
     for name, short_name, abbrev, league, sport in teams:
@@ -225,6 +231,72 @@ def get_team_leagues_from_cache(
         (provider, provider_team_id, sport),
     )
     return [row["league"] for row in cursor.fetchall()]
+
+
+def load_team_links(conn: Connection) -> list[tuple[str, str, str, str, str]]:
+    """Every cached team as (provider, provider_team_id, team_name, league, sport).
+
+    The provider's own id for each row, for the identity index (#1408). ESPN
+    files one school under one id in every sport and changes only the short
+    name between them ("UMass" in football, "Massachusetts" in hockey), so the
+    id is what says two rows are the same team. An install or test table
+    without the id columns simply contributes no links.
+    """
+    try:
+        cursor = conn.execute(
+            """
+            SELECT DISTINCT provider, provider_team_id, team_name, league, sport
+            FROM team_cache
+            WHERE team_name IS NOT NULL AND team_name != ''
+              AND provider IS NOT NULL AND provider_team_id IS NOT NULL
+              AND provider_team_id != ''
+            """
+        )
+    except sqlite3.OperationalError:
+        return []
+    return [
+        (r["provider"], r["provider_team_id"], r["team_name"], r["league"], r["sport"])
+        for r in cursor.fetchall()
+    ]
+
+
+def sibling_rows(
+    db_factory, teams: "set[TeamIdentityRow] | list[TeamIdentityRow]"
+) -> set[TeamIdentityRow]:
+    """The cached teams that share a provider id with one of ``teams`` (#1408).
+
+    Rows that are themselves in ``teams`` are left out: the caller already
+    handles them.
+    """
+    wanted = set(teams)
+    siblings: set[TeamIdentityRow] = set()
+    try:
+        with db_factory() as conn:
+            for name, _short_name, _abbrev, league, sport in wanted:
+                rows = conn.execute(
+                    """
+                    SELECT DISTINCT c.team_name, c.team_short_name, c.team_abbrev,
+                                    c.league, c.sport
+                    FROM team_cache c
+                    JOIN team_cache a
+                      ON a.provider = c.provider AND a.provider_team_id = c.provider_team_id
+                    WHERE a.team_name = ? AND a.league = ? AND a.sport = ?
+                    """,
+                    (name, league, sport),
+                ).fetchall()
+                siblings.update(
+                    (
+                        r["team_name"],
+                        r["team_short_name"],
+                        r["team_abbrev"],
+                        r["league"],
+                        r["sport"],
+                    )
+                    for r in rows
+                )
+    except sqlite3.Error:
+        return siblings
+    return siblings - wanted
 
 
 def load_team_identities(conn: Connection) -> list[tuple[str, str | None, str | None, str, str]]:
