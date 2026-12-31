@@ -102,6 +102,7 @@ class LeagueConfigResponse(BaseModel):
     included_divisions: list[str] | None = None  # #811: None = every division
     feed_separation_enabled: bool | None = None  # #862: None = global setting
     bypass_filter_for_playoffs: bool | None = None  # #881: None = source/global setting
+    bypass_playoff_tournament_only: bool = False  # #1416: CFP / March Madness only
     channel_create_timing: str | None = None  # #851: None = global setting
     channel_pre_buffer_minutes: int | None = None  # #851: None = global buffer
 
@@ -118,6 +119,10 @@ class LeagueConfigUpdate(BaseModel):
     # #881: True = always include this league's playoff and All-Star games,
     # False = leave them to the team filter, None = source then global setting
     bypass_filter_for_playoffs: bool | None = None
+    # #1416: with the bypass True, only the league's playoff tournament skips
+    # the team filter (college football: CFP; men's college basketball: the
+    # NCAA tournament). Ignored for a league with no narrower playoff.
+    bypass_playoff_tournament_only: bool = False
     # #851: 'same_day' | 'before_event', None = global create timing. The
     # buffer is kept for 'before_event' only; None there = the global buffer.
     channel_create_timing: str | None = None
@@ -401,6 +406,7 @@ def list_league_configs():
                 included_divisions=c.included_divisions,
                 feed_separation_enabled=c.feed_separation_enabled,
                 bypass_filter_for_playoffs=c.bypass_filter_for_playoffs,
+                bypass_playoff_tournament_only=c.bypass_playoff_tournament_only,
                 channel_create_timing=c.channel_create_timing,
                 channel_pre_buffer_minutes=c.channel_pre_buffer_minutes,
             )
@@ -453,6 +459,7 @@ def upsert_league_config_endpoint(league_code: str, request: LeagueConfigUpdate)
             included_divisions=included_divisions,
             feed_separation_enabled=request.feed_separation_enabled,
             bypass_filter_for_playoffs=request.bypass_filter_for_playoffs,
+            bypass_playoff_tournament_only=request.bypass_playoff_tournament_only,
             channel_create_timing=request.channel_create_timing,
             channel_pre_buffer_minutes=request.channel_pre_buffer_minutes,
         )
@@ -467,6 +474,7 @@ def upsert_league_config_endpoint(league_code: str, request: LeagueConfigUpdate)
         included_divisions=config.included_divisions,
         feed_separation_enabled=config.feed_separation_enabled,
         bypass_filter_for_playoffs=config.bypass_filter_for_playoffs,
+        bypass_playoff_tournament_only=config.bypass_playoff_tournament_only,
         channel_create_timing=config.channel_create_timing,
         channel_pre_buffer_minutes=config.channel_pre_buffer_minutes,
     )

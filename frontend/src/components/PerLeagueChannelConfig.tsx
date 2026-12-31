@@ -22,6 +22,7 @@ import {
 } from "@/hooks/useSettings"
 import { useSubscription } from "@/hooks/useSubscription"
 import { useChannelProfiles, useChannelGroups } from "@/hooks/useDispatcharr"
+import { usePostseasonChoices } from "@/hooks/useNumberingExceptions"
 import type { LeagueDivision, SubscriptionLeagueConfig } from "@/api/settings"
 
 // Mirrors the global Pre-Event Buffer field (Channels → Lifecycle)
@@ -43,7 +44,11 @@ function LeagueConfigRow({
   onToggleExpand,
   onSave,
   onClear,
+  playoffName,
 }: {
+  // #1416: what this league's playoff tournament is called ("CFP only"),
+  // or null where the postseason is the playoff and there is nothing to narrow.
+  playoffName: string | null
   leagueName: string
   sportName: string
   config: SubscriptionLeagueConfig | null
@@ -64,6 +69,7 @@ function LeagueConfigRow({
     included_divisions?: string[] | null
     feed_separation_enabled?: boolean | null
     bypass_filter_for_playoffs?: boolean | null
+    bypass_playoff_tournament_only?: boolean
     channel_create_timing?: string | null
     channel_pre_buffer_minutes?: number | null
   }) => Promise<void>
@@ -76,6 +82,8 @@ function LeagueConfigRow({
   const [localFeedSeparationEnabled, setLocalFeedSeparationEnabled] = useState<boolean | null>(null)
   // #881: per-league playoff / All-Star team-filter bypass; null = inherit
   const [localPlayoffBypass, setLocalPlayoffBypass] = useState<boolean | null>(null)
+  // #1416: with the bypass on, only the playoff tournament skips the filter
+  const [localPlayoffOnly, setLocalPlayoffOnly] = useState(false)
   // #851: per-league channel creation window; null timing = inherit
   const [localCreateTiming, setLocalCreateTiming] = useState<string | null>(null)
   const [localPreBufferHours, setLocalPreBufferHours] = useState(DEFAULT_PRE_BUFFER_HOURS)
@@ -103,6 +111,7 @@ function LeagueConfigRow({
       setLocalMatchupOrder(config.matchup_order ?? null)
       setLocalFeedSeparationEnabled(config.feed_separation_enabled)
       setLocalPlayoffBypass(config.bypass_filter_for_playoffs ?? null)
+      setLocalPlayoffOnly(!!config.bypass_playoff_tournament_only)
       setLocalCreateTiming(config.channel_create_timing ?? null)
       setLocalPreBufferHours(
         config.channel_pre_buffer_minutes != null
@@ -173,6 +182,7 @@ function LeagueConfigRow({
         matchup_order: localMatchupOrder,
         feed_separation_enabled: localFeedSeparationEnabled,
         bypass_filter_for_playoffs: localPlayoffBypass,
+        bypass_playoff_tournament_only: localPlayoffBypass === true && localPlayoffOnly,
         channel_create_timing: localCreateTiming,
         channel_pre_buffer_minutes:
           localCreateTiming === "before_event" ? localPreBufferHours * 60 : null,
@@ -231,7 +241,11 @@ function LeagueConfigRow({
           <span className={cn("text-xs", !hasOverride && "text-muted-foreground")}>
             {config?.bypass_filter_for_playoffs === null || config?.bypass_filter_for_playoffs === undefined
               ? "Default"
-              : config.bypass_filter_for_playoffs ? "Always include" : "Team filter"}
+              : !config.bypass_filter_for_playoffs
+                ? "Team filter"
+                : config.bypass_playoff_tournament_only && playoffName
+                  ? playoffName
+                  : "Always include"}
           </span>
         </td>
         <td className="px-3 py-1.5">
@@ -424,20 +438,31 @@ function LeagueConfigRow({
                   Whether this league&apos;s playoff and All-Star games skip the team filter.
                   Default inherits the source&apos;s setting, then the global one
                   (Subscriptions → Teams). Only matters while a team filter is active.
+                  {playoffName &&
+                    ` With "${playoffName}", this league's other postseason games follow the team filter.`}
                 </p>
                 <Select
                   value={
-                    localPlayoffBypass === null ? "" : localPlayoffBypass ? "include" : "filter"
+                    localPlayoffBypass === null
+                      ? ""
+                      : !localPlayoffBypass
+                        ? "filter"
+                        : localPlayoffOnly && playoffName
+                          ? "playoff"
+                          : "include"
                   }
-                  onChange={(e) =>
-                    setLocalPlayoffBypass(
-                      e.target.value === "" ? null : e.target.value === "include"
-                    )
-                  }
+                  onChange={(e) => {
+                    const v = e.target.value
+                    setLocalPlayoffBypass(v === "" ? null : v !== "filter")
+                    setLocalPlayoffOnly(v === "playoff")
+                  }}
                   className="w-64"
                 >
                   <option value="">Default (inherit)</option>
-                  <option value="include">Always include</option>
+                  <option value="include">
+                    {playoffName ? "Always include: all postseason" : "Always include"}
+                  </option>
+                  {playoffName && <option value="playoff">Always include: {playoffName}</option>}
                   <option value="filter">Follow team filter</option>
                 </Select>
               </div>
@@ -589,6 +614,8 @@ export function PerLeagueChannelConfig() {
   })
   const sportsMap = sportsData?.sports
 
+  // #1416: leagues whose postseason is wider than their playoff
+  const { data: postseasonChoices } = usePostseasonChoices()
   const channelProfilesQuery = useChannelProfiles(
     dispatcharrStatus.data?.connected ?? false
   )
@@ -676,6 +703,7 @@ export function PerLeagueChannelConfig() {
                       leagueName={league.name}
                       sportName={getSportDisplayName(league.sport, sportsMap)}
                       config={config ?? null}
+                      playoffName={postseasonChoices?.leagues[league.slug]?.playoff ?? null}
                       divisions={leagueDivisions?.divisions?.[league.slug] ?? []}
                       isExpanded={isExpanded}
                       hasOverride={hasOverride}

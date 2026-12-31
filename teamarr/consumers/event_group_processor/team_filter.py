@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING, Any
 from teamarr.consumers.matching.team_matcher import is_all_star_event
 from teamarr.core import SEASON_POSTSEASON, Event
 from teamarr.database.groups import EventEPGGroup
+from teamarr.utilities.playoffs import PLAYOFF_SEASON, block_season
+from teamarr.utilities.tz import to_user_tz
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +27,44 @@ class TeamFiltering:
         def _get_lifecycle_service(self) -> Any: ...
 
         _service: Any
+
+    def _bypasses_as_playoff(self, event: Event, tournament_only: set[str]) -> bool:
+        """Is this a game the playoff bypass lets past the team filter?
+
+        Any postseason game, unless its league keeps the bypass to the playoff
+        tournament (#1416): then only a game of that tournament (CFP, March
+        Madness), and the league's other postseason games follow the filter.
+        """
+        if event.season_type != SEASON_POSTSEASON:
+            return False
+        if event.league not in tournament_only:
+            return True
+        return (
+            block_season(event.season_type, event.league, self._tournament_id(event))
+            == PLAYOFF_SEASON
+        )
+
+    def _tournament_id(self, event: Event) -> str | None:
+        """The event's tournament id, read from the day's events when it has none.
+
+        An event rebuilt from a match cached before the id was read carries
+        none, and the status refresh that would fill it runs only for games
+        that passed this filter. The day's events are already cached for the
+        run (``cache_only``: never a provider call); an unreadable day leaves
+        the id unknown, which does not count as a playoff game.
+        """
+        if event.tournament_id:
+            return event.tournament_id
+        try:
+            day = self._service.get_events(
+                event.league, to_user_tz(event.start_time).date(), cache_only=True
+            )
+        except Exception:  # noqa: BLE001 - a lookup, never a reason to fail the filter
+            return None
+        for other in day or ():
+            if other.id == event.id and other.provider == event.provider:
+                return other.tournament_id
+        return None
 
     def _filter_by_teams(
         self,
@@ -62,9 +102,14 @@ class TeamFiltering:
         # MiLB playoff game" while MLB/NFL playoffs still bypass the filter. The
         # league is the most specific statement about the event itself, so it
         # outranks the source-level switch.
-        from teamarr.database.subscription import get_league_playoff_bypass_overrides
+        from teamarr.database.subscription import (
+            get_league_playoff_bypass_overrides,
+            get_playoff_tournament_only_leagues,
+        )
 
         league_bypass = get_league_playoff_bypass_overrides(conn)
+        # Leagues whose bypass covers the playoff tournament only (#1416).
+        tournament_only = get_playoff_tournament_only_leagues(conn)
 
         filter_list = include_teams if include_teams else exclude_teams
         # The empty-filter guard above guarantees one of the two lists is truthy,
@@ -87,7 +132,7 @@ class TeamFiltering:
 
             # Bypass filter for playoff and All-Star games if setting is enabled
             if league_bypass.get(event.league, bypass_playoffs) and (
-                event.season_type == SEASON_POSTSEASON or is_all_star_event(event)
+                self._bypasses_as_playoff(event, tournament_only) or is_all_star_event(event)
             ):
                 filtered.append(match)
                 bypass_count += 1

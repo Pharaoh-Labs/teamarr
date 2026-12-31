@@ -865,6 +865,9 @@ export interface SubscriptionLeagueConfig {
   // #881: true = always include this league's playoff/All-Star games,
   // false = leave them to the team filter, null = source then global setting
   bypass_filter_for_playoffs: boolean | null
+  // #1416: with the bypass true, only the league's playoff tournament (CFP,
+  // March Madness) skips the team filter. False where there is none.
+  bypass_playoff_tournament_only: boolean
   // #851: "same_day" | "before_event"; null = global create timing. The buffer
   // is kept for "before_event" only; null there = the global pre-event buffer.
   channel_create_timing: string | null
@@ -900,6 +903,7 @@ export async function upsertLeagueConfig(
     included_divisions?: string[] | null
     feed_separation_enabled?: boolean | null
     bypass_filter_for_playoffs?: boolean | null
+    bypass_playoff_tournament_only?: boolean
     channel_create_timing?: string | null
     channel_pre_buffer_minutes?: number | null
   }
