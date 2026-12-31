@@ -103,7 +103,23 @@ class TestCondition:
 
         block = _pin(db_conn, start=900, label="Priority", season_type="Playoff")
         assert block.season_type == "playoff"
-        assert _member_label(db_conn, block).endswith("(playoff games)")
+        assert _member_label(db_conn, block).endswith("(postseason, CFP only)")
+        nba = _pin(db_conn, start=950, league_code="nba", sport="basketball", season_type="playoff")
+        assert _member_label(db_conn, nba).endswith("(postseason, Playoffs only)")
+
+    def test_the_form_is_told_where_postseason_has_two_choices(self):
+        from teamarr.api.routes.numbering_exceptions import postseason_choice_names
+        from teamarr.utilities.playoffs import PLAYOFF_TOURNAMENTS
+
+        choices = postseason_choice_names()
+        assert choices["leagues"]["college-football"] == {
+            "all": "All bowl games",
+            "playoff": "CFP only",
+        }
+        assert choices["leagues"]["mens-college-basketball"]["playoff"] == "March Madness only"
+        # Offered exactly where the rule tells the two apart.
+        assert set(choices["leagues"]) == set(PLAYOFF_TOURNAMENTS)
+        assert set(choices["sports"]) == {"football", "basketball"}
 
 
 class TestNumbering:
@@ -271,4 +287,3 @@ class TestCachedEventsLearnTheTournament:
 
         assert refreshed(None, CFP, "1") == CFP
         assert refreshed(CFP, None, "2") == CFP
-

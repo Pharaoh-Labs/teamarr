@@ -116,6 +116,22 @@ export async function getNumberingPreview(): Promise<LanePreview[]> {
   return api.get("/numbering-exceptions/preview")
 }
 
+// Postseason sub-choices (#1412): the leagues whose postseason is wider than
+// the playoff, with what the two choices are called there, and general names
+// for a team or sport block in such a league's sport.
+export interface PostseasonChoiceNames {
+  all: string
+  playoff: string
+}
+export interface PostseasonChoices {
+  leagues: Record<string, PostseasonChoiceNames>
+  sports: Record<string, PostseasonChoiceNames>
+}
+
+export async function getPostseasonChoices(): Promise<PostseasonChoices> {
+  return api.get("/numbering-exceptions/postseason-choices")
+}
+
 // Known segment codes by sport, e.g. { racing: ["fp1", ...], mma: [...] }.
 export type SegmentCodes = Record<string, string[]>
 
