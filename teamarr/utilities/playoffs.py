@@ -32,6 +32,45 @@ PLAYOFF_TOURNAMENTS: dict[str, frozenset[str]] = {
 }
 
 
+# What the two postseason choices are called for a listed league (#1412): the
+# block form shows them as a second choice under Postseason, and only for
+# these leagues. ``sport`` lets a team or sport block, which names no league,
+# offer the choice in general words.
+POSTSEASON_CHOICES: dict[str, dict[str, str]] = {
+    "college-football": {
+        "sport": "football",
+        "all": "All bowl games",
+        "playoff": "CFP only",
+    },
+    "mens-college-basketball": {
+        "sport": "basketball",
+        "all": "All postseason",
+        "playoff": "March Madness only",
+    },
+}
+GENERAL_POSTSEASON_CHOICES = {"all": "All postseason", "playoff": "Playoffs only"}
+
+
+def postseason_choices() -> dict:
+    """The postseason sub-choices for the block form, by league and by sport."""
+    return {
+        "leagues": {
+            league: {"all": names["all"], "playoff": names["playoff"]}
+            for league, names in POSTSEASON_CHOICES.items()
+        },
+        "sports": {
+            names["sport"]: dict(GENERAL_POSTSEASON_CHOICES)
+            for names in POSTSEASON_CHOICES.values()
+        },
+    }
+
+
+def playoff_choice_label(league: str | None) -> str:
+    """What a playoff-only block is called for a league: 'CFP only'."""
+    names = POSTSEASON_CHOICES.get((league or "").lower())
+    return names["playoff"] if names else GENERAL_POSTSEASON_CHOICES["playoff"]
+
+
 def block_season(
     season_type: str | None, league: str | None, tournament_id: str | None
 ) -> str | None:

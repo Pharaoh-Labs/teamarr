@@ -5,6 +5,7 @@ import {
   updateNumberingException,
   deleteNumberingException,
   getNumberingPreview,
+  getPostseasonChoices,
   getSegmentCodes,
 } from "@/api/numberingExceptions"
 import type {
@@ -30,6 +31,14 @@ export function useNumberingExceptions() {
 
 export function useNumberingPreview() {
   return useQuery({ queryKey: PREVIEW_KEY, queryFn: getNumberingPreview })
+}
+
+export function usePostseasonChoices() {
+  return useQuery({
+    queryKey: ["numbering-exceptions", "postseason-choices"],
+    queryFn: getPostseasonChoices,
+    staleTime: Infinity,
+  })
 }
 
 export function useSegmentCodes() {

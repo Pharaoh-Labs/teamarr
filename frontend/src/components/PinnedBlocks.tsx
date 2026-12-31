@@ -29,6 +29,7 @@ import {
   useDeleteNumberingException,
   useNumberingExceptions,
   useNumberingPreview,
+  usePostseasonChoices,
   useSegmentCodes,
   useUpdateNumberingException,
 } from "@/hooks/useNumberingExceptions"
@@ -36,6 +37,8 @@ import type {
   NumberingChannelKind,
   NumberingException,
   NumberingScope,
+  PostseasonChoiceNames,
+  PostseasonChoices,
 } from "@/api/numberingExceptions"
 import type { TeamFilterEntry } from "@/api/types"
 
@@ -74,11 +77,53 @@ const SEASON_OPTIONS: { value: string; label: string }[] = [
   { value: "preseason", label: "Preseason" },
   { value: "regular", label: "Regular season" },
   { value: "postseason", label: "Postseason" },
-  // Postseason games that are playoff games (#1412): the College Football
-  // Playoff without the other bowls, the NCAA tournament without the Crown.
-  // Elsewhere every postseason game is a playoff game.
-  { value: "playoff", label: "Postseason: playoff games only" },
 ]
+
+// Postseason has a second choice where the postseason is wider than the
+// playoff (#1412): "All bowl games / CFP only" for college football. The
+// block stores "postseason" for all of it and "playoff" for the playoff
+// alone; the Season control shows Postseason for both.
+const seasonChoice = (stored: string | null | undefined) =>
+  stored === "playoff" ? "postseason" : (stored ?? "")
+
+function postseasonNames(
+  choices: PostseasonChoices | undefined,
+  scope: string,
+  league: string | null | undefined,
+  sport: string | null | undefined
+): PostseasonChoiceNames | null {
+  if (!choices) return null
+  if (league && choices.leagues[league]) return choices.leagues[league]
+  if (scope !== "league" && sport && choices.sports[sport]) return choices.sports[sport]
+  return null
+}
+
+function PostseasonChoice({
+  names,
+  value,
+  onChange,
+  id,
+  className,
+}: {
+  names: PostseasonChoiceNames
+  value: string
+  onChange: (stored: string) => void
+  id?: string
+  className?: string
+}) {
+  return (
+    <Select
+      id={id}
+      value={value === "playoff" ? "playoff" : "postseason"}
+      onChange={(e) => onChange(e.target.value)}
+      className={className}
+      aria-label="Postseason games"
+    >
+      <option value="postseason">{names.all}</option>
+      <option value="playoff">{names.playoff}</option>
+    </Select>
+  )
+}
 
 const KEYWORD_PRESETS: { value: string; label: string }[] = [
   { value: "", label: "Any channel" },
@@ -300,6 +345,7 @@ export function PinnedBlocks({ rangeStart }: { rangeStart: number }) {
 
   const { data: raceData } = useRaceFeeds()
   const { data: segmentCodes } = useSegmentCodes()
+  const { data: postseasonChoices } = usePostseasonChoices()
   const raceLeagues = useMemo(() => raceData?.leagues ?? [], [raceData])
   const raceFeeds = useMemo(() => raceData?.feeds ?? [], [raceData])
 
@@ -472,7 +518,7 @@ export function PinnedBlocks({ rangeStart }: { rangeStart: number }) {
                   </div>
                 </div>
                 <Select
-                  value={b.season_type ?? ""}
+                  value={seasonChoice(b.season_type)}
                   onChange={(e) => onSeasonChange(b, e.target.value)}
                   className="w-36 h-8"
                   aria-label="Season"
@@ -483,6 +529,18 @@ export function PinnedBlocks({ rangeStart }: { rangeStart: number }) {
                     </option>
                   ))}
                 </Select>
+                {(() => {
+                  const names = postseasonNames(postseasonChoices, b.scope, b.league_code, b.sport)
+                  if (!names || seasonChoice(b.season_type) !== "postseason") return null
+                  return (
+                    <PostseasonChoice
+                      names={names}
+                      value={b.season_type ?? ""}
+                      onChange={(stored) => onSeasonChange(b, stored)}
+                      className="w-44 h-8"
+                    />
+                  )
+                })()}
                 {(() => {
                   const codes = segmentCodes?.[b.sport] ?? []
                   const race = raceOptionsFor(
@@ -638,6 +696,7 @@ function AddBlockDialog({
   )
   const { data: raceData } = useRaceFeeds()
   const { data: segmentCodes } = useSegmentCodes()
+  const { data: postseasonChoices } = usePostseasonChoices()
   const raceLeagues = useMemo(() => raceData?.leagues ?? [], [raceData])
   const raceFeeds = useMemo(() => raceData?.feeds ?? [], [raceData])
   const groupLabels = useMemo(
@@ -689,6 +748,9 @@ function AddBlockDialog({
     scope === "sport" ? sport : (leagues.find((l) => l.slug === scopeLeague)?.sport ?? "")
   const codes = segmentCodes?.[scopeSport] ?? []
   const race = raceOptionsFor(scopeLeague, scopeSport, scope, raceLeagues, raceFeeds)
+  const postseason = postseasonNames(postseasonChoices, scope, scopeLeague, scopeSport)
+  // A stored "playoff" only stands where the choice is offered.
+  const submitSeason = season === "playoff" && !postseason ? "postseason" : season
 
   // Race-feed choices made for an earlier scope do not carry to one without feeds.
   const raceOnly =
@@ -721,7 +783,7 @@ function AddBlockDialog({
         provider: scope === "team" ? team[0].provider : null,
         team_id: scope === "team" ? team[0].team_id : null,
         team_league: scope === "team" ? team[0].league : null,
-        season_type: season || null,
+        season_type: submitSeason || null,
         segments: codes.length > 0 ? parseSegments(segments) : null,
         keyword: submitKeyword,
         channel_kind: (channelKind || null) as NumberingChannelKind | null,
@@ -844,13 +906,25 @@ function AddBlockDialog({
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-2">
               <Label htmlFor="pin-season">Season</Label>
-              <Select id="pin-season" value={season} onChange={(e) => setSeason(e.target.value)}>
+              <Select
+                id="pin-season"
+                value={seasonChoice(season)}
+                onChange={(e) => setSeason(e.target.value)}
+              >
                 {SEASON_OPTIONS.map((o) => (
                   <option key={o.value} value={o.value}>
                     {o.label}
                   </option>
                 ))}
               </Select>
+              {postseason && seasonChoice(season) === "postseason" && (
+                <PostseasonChoice
+                  id="pin-postseason"
+                  names={postseason}
+                  value={season}
+                  onChange={setSeason}
+                />
+              )}
             </div>
             <div className="space-y-2">
               <Label htmlFor="pin-group-pattern">Channel group (optional)</Label>
@@ -864,9 +938,9 @@ function AddBlockDialog({
           </div>
           <p className="text-xs text-muted-foreground -mt-2">
             A season limits the block to those games; the rest number as if the block were
-            not there. <em>Playoff games only</em> takes the College Football Playoff without
-            the other bowls, and the NCAA tournament; in other leagues it is the same as
-            Postseason. A channel group — a plain name, or a pattern with {"{sport}"},{" "}
+            not there. Where the postseason is wider than the playoff, Postseason has a second
+            choice: all bowl games or the CFP only for college football, all postseason or
+            March Madness only for men&rsquo;s college basketball. A channel group — a plain name, or a pattern with {"{sport}"},{" "}
             {"{league}"}, {"{league_abbrev}"} or {"{league_id}"} — sends these channels there instead of the
             group they would otherwise use, created in Dispatcharr if needed.
           </p>

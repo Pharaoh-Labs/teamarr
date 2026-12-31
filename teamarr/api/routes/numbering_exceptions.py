@@ -20,6 +20,7 @@ from teamarr.database.numbering_exceptions import (
     known_segment_codes,
     update_numbering_exception,
 )
+from teamarr.utilities.playoffs import playoff_choice_label, postseason_choices
 
 router = APIRouter(prefix="/numbering-exceptions", tags=["Numbering Exceptions"])
 
@@ -203,7 +204,11 @@ def _member_label(conn, exc) -> str:
     name = _display_name(conn, exc)
     parts = []
     if exc.season_type:
-        parts.append("playoff games" if exc.season_type == "playoff" else exc.season_type)
+        parts.append(
+            f"postseason, {playoff_choice_label(exc.league_code)}"
+            if exc.season_type == "playoff"
+            else exc.season_type
+        )
     if exc.segments:
         parts.append("/".join(exc.segments))
     if exc.keyword:
@@ -330,6 +335,18 @@ def preview_layout():
 def segment_codes():
     """Segment codes a block's segments condition accepts, by sport."""
     return {sport: list(codes) for sport, codes in known_segment_codes().items()}
+
+
+@router.get("/postseason-choices")
+def postseason_choice_names() -> dict:
+    """The two postseason choices a block offers, where they differ (#1412).
+
+    ``leagues`` maps a league whose postseason is wider than its playoff to
+    the names of the two choices ("All bowl games" / "CFP only"); ``sports``
+    gives general names for a team or sport block in such a league's sport.
+    A league or sport that is not listed has one postseason choice.
+    """
+    return postseason_choices()
 
 
 @router.put("/{exception_id}", response_model=NumberingExceptionModel)
