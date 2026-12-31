@@ -43,6 +43,7 @@ from teamarr.consumers.matching.country_resolver import (
     get_country_resolver,
 )
 from teamarr.consumers.matching.identity import (
+    TaughtTeam,
     TeamIdentityIndex,
     residual_contradicts,
     span_key,
@@ -244,7 +245,7 @@ def reset_identity_index_cache() -> None:
 # Teams this process has already taught an identity index (#912). The index is
 # rebuilt every TTL window and re-taught the same schedule each time; only a
 # team never taught before is news, and only news invalidates cached verdicts.
-_taught_teams: set[tuple[str, str | None, str | None, str | None, str, str]] = set()
+_taught_teams: set[TaughtTeam] = set()
 _taught_teams_lock = threading.Lock()
 
 # ESPN cricket writes an undecided side as "TBA"/"TBC" with a positive id (#944),
@@ -269,9 +270,7 @@ def _is_placeholder_team(team: Team) -> bool:
     )
 
 
-def _team_surfaces(
-    team: tuple[str, str | None, str | None, str | None, str, str],
-) -> tuple[set[str], set[str]]:
+def _team_surfaces(team: TaughtTeam) -> tuple[set[str], set[str]]:
     """The surfaces a stream could write for a taught team (#1153).
 
     Whole-word phrases: the full name, the short name, the provider's bare
@@ -280,7 +279,7 @@ def _team_surfaces(
     is returned apart, because it counts only where a stream writes it as a
     code (#799).
     """
-    name, short_name, abbrev, location, _league, _sport = team
+    name, short_name, abbrev, location, _league, _sport = team[:6]
     phrases: set[str] = set()
     for surface in (name, short_name, location):
         norm = normalize_text(surface) if surface else ""
@@ -1948,9 +1947,19 @@ class TeamMatcher:
         # here as a fixture rejection. Those fire on EPG-anchored matches and on
         # sport-hinted streams without a league hint, and across the measured
         # corpus every stream now reports the reason the full scan reports.
+        # A stream that names its sport outranks a veto resting on partial
+        # readings (#1408). "Ice Hockey (M) N. Michigan at Wisconsin" resolves
+        # "N. Michigan" to football only, because ESPN spells the school
+        # "Northern Michigan" in hockey, and that incomplete answer vetoed the
+        # real game. The stream itself says hockey, which is stronger evidence
+        # than an incomplete index, on the same ground as the league-hint
+        # hatch (#627). Exact readings keep their veto: "Tampa Bay Lightning"
+        # is a full name, and no hint makes it a baseball team.
+        sport_opened = self._sport_opened_leagues(ctx, fixture_leagues, in_window)
+
         if narrowed_away and fixture_leagues is not None:
             fixture_rejected += self._fixture_rejected_outside(
-                in_window, candidates, fixture_leagues, hinted_leagues
+                in_window, candidates, fixture_leagues, hinted_leagues | sport_opened
             )
 
         for league, event in candidates:
@@ -2020,6 +2029,7 @@ class TeamMatcher:
             if (
                 self._fixture_vetoes(fixture_leagues, event.league)
                 and event.league not in hinted_leagues
+                and event.league not in sport_opened
             ):
                 fixture_rejected += 1
                 continue
@@ -2646,7 +2656,9 @@ class TeamMatcher:
                 # (_check_alias_match's both-sides path remains as the fast
                 # path when every side is aliased.)
                 alias_score = 0.0
-                canonical = self._resolve_alias(stream_norm, event.league)
+                canonical = self._resolve_alias(stream_norm, event.league) or self._linked_name(
+                    stream_norm, event.league
+                )
                 if canonical:
                     alias_score = _best_name_score(canonical, event_team)
                 if _is_short_code(stream_norm):
@@ -2779,7 +2791,9 @@ class TeamMatcher:
             away_score = _best_name_score(team_norm, event.away_team)
 
         # Per-side alias resolution (#480 round 2)
-        canonical = self._resolve_alias(team_norm, event.league)
+        canonical = self._resolve_alias(team_norm, event.league) or self._linked_name(
+            team_norm, event.league
+        )
         if canonical:
             home_score = max(home_score, _best_name_score(canonical, event.home_team))
             away_score = max(away_score, _best_name_score(canonical, event.away_team))
@@ -3004,7 +3018,7 @@ class TeamMatcher:
         index = self._get_identity_index()
         if index is None:
             return
-        teams: set[tuple[str, str | None, str | None, str | None, str, str]] = set()
+        teams: set[TaughtTeam] = set()
         for event in events:
             key = (event.league, event.id)
             if key in self._taught_event_keys:
@@ -3015,16 +3029,17 @@ class TeamMatcher:
             for team in (event.home_team, event.away_team):
                 if team is None or _is_placeholder_team(team):
                     continue
-                teams.add(
-                    (
-                        team.name,
-                        team.short_name or None,
-                        team.abbreviation or None,
-                        team.location,
-                        event.league,
-                        team.sport or event.sport,
-                    )
+                taught: TaughtTeam = (
+                    team.name,
+                    team.short_name or None,
+                    team.abbreviation or None,
+                    team.location,
+                    event.league,
+                    team.sport or event.sport,
                 )
+                if team.provider and team.id:
+                    taught = (*taught, team.provider, str(team.id))
+                teams.add(taught)
         if not teams:
             return
         changed = index.learn(teams)
@@ -3045,6 +3060,10 @@ class TeamMatcher:
                 team_phrases, team_codes = _team_surfaces(team)
                 phrases |= team_phrases
                 codes |= team_codes
+                # A newly linked team is also reachable through its siblings'
+                # spellings (#1408): the hockey row turns "UMass at ..." into a
+                # match, so a failure cached under that name is stale too.
+                phrases |= index.sibling_surfaces(team[0], team[4], team[5])
             self._cache.clear_failed_naming(phrases, codes)
 
     def _refine_sides(self, ctx: MatchContext) -> None:
@@ -3181,6 +3200,40 @@ class TeamMatcher:
         if not resolution or not resolution.exact:
             return None
         return resolution.leagues
+
+    def _sport_opened_leagues(
+        self,
+        ctx: MatchContext,
+        fixture_leagues: set[str] | None,
+        events: Sequence[tuple[str, Event]],
+    ) -> set[str]:
+        """Leagues of ``events`` whose sport the stream declares (#1408).
+
+        Empty unless the gate spoke, the stream carries a sport hint and no
+        league hint (a league hint already opens its own leagues), and the
+        stream's sides are not both exact full names.
+        """
+        hint = ctx.classified.sport_hint
+        if fixture_leagues is None or not hint or ctx.classified.league_hint:
+            return set()
+        index = self._identity_index
+        if index is None or index.resolved_exactly(ctx.team1, ctx.team2):
+            return set()
+        return {league for league, event in events if _sport_hint_matches(hint, event.sport)}
+
+    def _linked_name(self, surface: str, league: str) -> str | None:
+        """What ``surface`` names in ``league`` through a shared provider id (#1408).
+
+        ESPN files one school under one id in every sport and spells it
+        differently in each ("UMass" in football, "Massachusetts" in hockey).
+        A stream writing one sport's spelling for another sport's game scores
+        nothing against the event's team, so the linked team's own name stands
+        in as a canonical reading, exactly as a user alias does (#1155).
+        """
+        index = self._identity_index
+        if index is None:
+            return None
+        return index.linked_name(surface, league)
 
     def _fixture_vetoes(self, fixture_leagues: set[str] | None, league: str) -> bool:
         """Should the fixture gate refuse a candidate from ``league``?

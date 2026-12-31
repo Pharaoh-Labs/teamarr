@@ -61,7 +61,7 @@ from sqlite3 import Connection
 from rapidfuzz import fuzz, process
 
 from teamarr.consumers.matching.constants import SHORT_CODE_MAX_LEN
-from teamarr.database.team_cache import load_label_surfaces, load_team_identities
+from teamarr.database.team_cache import load_label_surfaces, load_team_identities, load_team_links
 from teamarr.utilities.constants import TEAM_ALIASES
 from teamarr.utilities.fuzzy_match import normalize_text
 
@@ -98,6 +98,22 @@ class TeamIdentity:
     name: str
     league: str
     sport: str
+
+
+ProviderKey = tuple[str, str]
+"""``(provider, provider_team_id)``: the provider's own id for one team."""
+
+ProviderLink = tuple[str, str, str, str, str]
+"""A cached team's id row: ``(provider, provider_team_id, name, league, sport)``."""
+
+TaughtTeam = (
+    tuple[str, str | None, str | None, str | None, str, str]
+    | tuple[str, str | None, str | None, str | None, str, str, str, str]
+)
+"""
+``(name, short_name, abbrev, location, league, sport)`` for a team drawn from a
+real event, optionally followed by ``provider, provider_team_id`` (#1408).
+"""
 
 
 @dataclass(frozen=True)
@@ -257,6 +273,7 @@ class TeamIdentityIndex:
         self,
         rows: list[tuple[str, str | None, str | None, str, str]],
         labels: Iterable[str] = (),
+        links: Iterable[ProviderLink] = (),
     ) -> None:
         # One entry per (surface form -> identity). A team contributes its full
         # name and its short name, because streams use whichever the provider
@@ -264,6 +281,17 @@ class TeamIdentityIndex:
         self._identities: list[TeamIdentity] = []
         self._surfaces: list[str] = []
         self._by_abbrev: dict[str, list[TeamIdentity]] = {}
+        # The provider's own id per team (#1408). ESPN files one school under
+        # one id in every sport, and only the short name moves: football writes
+        # "UMass" and "N Michigan", hockey "Massachusetts" and "Northern
+        # Michigan". Rows sharing an id share their surface forms as partial
+        # readings, so a stream using one sport's spelling still resolves to
+        # the school's team in the others.
+        self._forms_of: dict[TeamIdentity, tuple[str, ...]] = {}
+        self._links_of: dict[TeamIdentity, set[ProviderKey]] = {}
+        self._identities_by_link: dict[ProviderKey, list[TeamIdentity]] = {}
+        # surface -> league -> the names it reads as ONLY through a shared id.
+        self._linked_names: dict[str, dict[str, list[str]]] = {}
         # Only a FULL name is an identity (#619). A short_name is whatever the
         # provider chose to abbreviate to, and for college, MLS, NWSL and most
         # non-US rows that is the bare city or school: "Milwaukee" is the
@@ -282,6 +310,8 @@ class TeamIdentityIndex:
         for name, short_name, abbrev, league, sport in rows:
             self._known_leagues.add(league)
             self._register(name, short_name, abbrev, league, sport)
+        for link in links:
+            self._link(*link)
 
         # Alias keys, normalized once so lookup and store agree. These carry the
         # forms providers never emit but streams love ("d-backs" -> Arizona,
@@ -296,7 +326,7 @@ class TeamIdentityIndex:
         # `learn` bookkeeping (#912): what has been taught already, and a
         # counter `resolve` checks so an answer computed before a lesson is
         # never stored after it.
-        self._learned: set[tuple[str, str | None, str | None, str | None, str, str]] = set()
+        self._learned: set[TaughtTeam] = set()
         self._learn_lock = threading.Lock()
         self._epoch = 0
 
@@ -335,6 +365,15 @@ class TeamIdentityIndex:
                 continue
             self._identities.append(identity)
             self._surfaces.append(form)
+        # A later lesson can add a short name the cache row never had, so the
+        # forms accumulate rather than replace; a new form is shared at once
+        # with the teams this one is linked to.
+        forms = tuple(dict.fromkeys((*self._forms_of.get(identity, ()), name_norm, short_norm)))
+        forms = tuple(form for form in forms if form)
+        if forms != self._forms_of.get(identity):
+            self._forms_of[identity] = forms
+            for other in self._siblings(identity):
+                self._share_surfaces(other, identity)
         if name_norm:
             self._exact.setdefault(name_norm, []).append(identity)
         if short_norm and short_norm != name_norm:
@@ -381,9 +420,7 @@ class TeamIdentityIndex:
         if abbrev:
             self._by_abbrev.setdefault(normalize_text(abbrev), []).append(identity)
 
-    def learn(
-        self, teams: Iterable[tuple[str, str | None, str | None, str | None, str, str]]
-    ) -> list[tuple[str, str | None, str | None, str | None, str, str]]:
+    def learn(self, teams: Iterable[TaughtTeam]) -> list[TaughtTeam]:
         """Teach the index teams drawn from real events (#912).
 
         ``teams`` are ``(name, short_name, abbrev, location, league, sport)``
@@ -410,6 +447,10 @@ class TeamIdentityIndex:
         token below the two-token floor of the #650 prefix rule. It enters as
         a partial reading, like every other bare label.
 
+        A team that carries ``provider, provider_team_id`` is linked to every
+        cached row with the same id (#1408), so a hockey program the cache has
+        no row for yet still answers to the football spelling of its school.
+
         Veto-safe for the same reason every partial reading is: a taught fact
         is true and only ever adds identities. It deliberately does NOT make a
         league "known" (`knows_league`) — a league the cache never seeded holds
@@ -425,7 +466,8 @@ class TeamIdentityIndex:
                 if team in self._learned:
                     continue
                 self._learned.add(team)
-                name, short_name, abbrev, location, league, sport = team
+                name, short_name, abbrev, location, league, sport = team[:6]
+                provider, provider_team_id = team[6:8] if len(team) >= 8 else (None, None)
                 name_norm = normalize_text(name) if name else ""
                 if not name_norm or not league:
                     continue
@@ -444,6 +486,14 @@ class TeamIdentityIndex:
                 new_code = bool(code) and identity not in self._by_abbrev.get(code, ())
                 new_location = bool(loc_norm) and identity not in self._partial.get(loc_norm, ())
                 if not (new_names or new_code or new_location):
+                    # A team the index already holds can still be new to its
+                    # provider id, which shares its forms with its other rows.
+                    if (
+                        provider
+                        and provider_team_id
+                        and self._link(provider, provider_team_id, name, league, sport)
+                    ):
+                        changed.append(team)
                     continue
                 if new_names:
                     # Re-entering a form the team already holds only repeats a
@@ -454,6 +504,8 @@ class TeamIdentityIndex:
                     self._abbrevs_of.setdefault(identity, set()).add(code)
                 if new_location:
                     self._partial.setdefault(loc_norm, []).append(identity)
+                if provider and provider_team_id:
+                    self._link(provider, provider_team_id, name, league, sport)
                 changed.append(team)
             if changed:
                 # Bump before clearing, so a resolve already in flight cannot
@@ -465,7 +517,81 @@ class TeamIdentityIndex:
 
     @classmethod
     def from_db(cls, conn: Connection) -> TeamIdentityIndex:
-        return cls(load_team_identities(conn), load_label_surfaces(conn))
+        return cls(load_team_identities(conn), load_label_surfaces(conn), load_team_links(conn))
+
+    def _siblings(self, identity: TeamIdentity) -> list[TeamIdentity]:
+        """The teams filing under one of ``identity``'s provider ids."""
+        seen: list[TeamIdentity] = []
+        for key in self._links_of.get(identity, ()):
+            for other in self._identities_by_link.get(key, ()):
+                if other != identity and other not in seen:
+                    seen.append(other)
+        return seen
+
+    def _link(
+        self, provider: str, provider_team_id: str, name: str, league: str, sport: str
+    ) -> bool:
+        """Enter one team's provider id and share forms with its other rows.
+
+        True only when a sibling was found and forms were actually shared. A
+        key with no other team under it changes no reading, so it is not news:
+        ``learn`` reports only news, and news clears cached verdicts.
+        """
+        key = (provider, str(provider_team_id))
+        identity = TeamIdentity(name=name, league=league, sport=sport)
+        if identity not in self._exact.get(normalize_text(name), ()):
+            return False
+        links = self._links_of.setdefault(identity, set())
+        if key in links:
+            return False
+        links.add(key)
+        others = self._identities_by_link.get(key, ())
+        for other in others:
+            self._share_surfaces(identity, other)
+            self._share_surfaces(other, identity)
+        self._identities_by_link.setdefault(key, []).append(identity)
+        return bool(others)
+
+    def _share_surfaces(self, target: TeamIdentity, source: TeamIdentity) -> None:
+        """Let ``target`` be read through every surface of ``source``."""
+        for form in self._forms_of.get(source, ()):
+            if target in self._exact.get(form, ()):
+                continue
+            if target not in self._partial.setdefault(form, []):
+                self._partial[form].append(target)
+            names = self._linked_names.setdefault(form, {}).setdefault(target.league, [])
+            if target.name not in names:
+                names.append(target.name)
+
+    def sibling_surfaces(self, name: str, league: str, sport: str) -> set[str]:
+        """The forms a stream could write for the teams linked to this one."""
+        identity = TeamIdentity(name=name, league=league, sport=sport)
+        return {
+            form for other in self._siblings(identity) for form in self._forms_of.get(other, ())
+        }
+
+    def linked_name(self, surface: str, league: str) -> str | None:
+        """The name ``surface`` reads as in ``league`` only through a shared id.
+
+        ``surface`` is normalized stream text. The answer is the linked team's
+        own full name, for the scorer to use as a canonical reading in that one
+        league, the way it uses a user alias (#1155). None when the surface is
+        not a shared form or the league holds no linked team.
+        """
+        names = self._linked_names.get(surface, {}).get(league)
+        return names[0] if names else None
+
+    def resolved_exactly(self, side_a: str | None, side_b: str | None) -> bool:
+        """Did BOTH sides name a full cached name outright?
+
+        The fixture gate's league set is only exhaustive when it rests on exact
+        readings. A partial one — a short name, a bare school — lists the teams
+        the stream *could* name, and a provider that spells a school one way in
+        football and another in hockey leaves the real league out of it
+        (#1408).
+        """
+        a, b = self.resolve(side_a), self.resolve(side_b)
+        return bool(a and b and a.exact and b.exact)
 
     def __len__(self) -> int:
         return len(self._identities)
