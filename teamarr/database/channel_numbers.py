@@ -20,6 +20,7 @@ from sqlite3 import Connection
 
 from teamarr.database.priority_teams import get_priority_team_match_keys
 from teamarr.database.sort_priorities import get_all_sort_priorities
+from teamarr.utilities.playoffs import block_season
 
 logger = logging.getLogger(__name__)
 
@@ -469,6 +470,11 @@ def get_all_channels_sorted(conn: Connection) -> list[dict]:
         if _table_has_column(conn, "managed_channels", "season_type")
         else "NULL AS season_type"
     )
+    tournament_col = (
+        "mc.tournament_id"
+        if _table_has_column(conn, "managed_channels", "tournament_id")
+        else "NULL AS tournament_id"
+    )
     segment_col = (
         "mc.segment"
         if _table_has_column(conn, "managed_channels", "segment")
@@ -503,6 +509,7 @@ def get_all_channels_sorted(conn: Connection) -> list[dict]:
             mc.exception_keyword,
             mc.created_at,
             {season_col},
+            {tournament_col},
             {segment_col}
         FROM managed_channels mc
         LEFT JOIN event_epg_groups g ON mc.event_epg_group_id = g.id
@@ -530,6 +537,11 @@ def get_all_channels_sorted(conn: Connection) -> list[dict]:
                 "exception_keyword": row["exception_keyword"],
                 "created_at": row["created_at"],
                 "season_type": row["season_type"],
+                # What a pinned block's season condition is compared with
+                # (#1412): "playoff" for a postseason playoff game.
+                "block_season": block_season(
+                    row["season_type"], row["league"], row["tournament_id"]
+                ),
                 "segment": row["segment"],
                 "feed_team_id": row["feed_team_id"],
             }
@@ -667,7 +679,7 @@ def reassign_all_channels(
             ch.get("league"),
             ch.get("home_team"),
             ch.get("away_team"),
-            ch.get("season_type"),
+            ch.get("block_season"),
             segment=ch.get("segment"),
             exception_keyword=ch.get("exception_keyword"),
             channel_kind="event",

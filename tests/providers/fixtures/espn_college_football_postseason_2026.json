@@ -1,0 +1,320 @@
+{
+ "_source": "site.api.espn.com college-football scoreboard, read 2026-12-30; trimmed",
+ "events": {
+  "cfp_first_round": {
+   "id": "401874297",
+   "uid": "s:20~l:23~e:401874297",
+   "date": "2026-12-19T20:30Z",
+   "name": "Boise State Broncos at Texas Longhorns",
+   "shortName": "BOIS @ TEX",
+   "season": {
+    "year": 2026,
+    "type": 3,
+    "slug": "post-season"
+   },
+   "week": {
+    "number": 1
+   },
+   "competitions": [
+    {
+     "id": "401874297",
+     "uid": "s:20~l:23~e:401874297~c:401874297",
+     "date": "2026-12-19T20:30Z",
+     "attendance": 101150,
+     "type": {
+      "id": "1",
+      "abbreviation": "STD"
+     },
+     "timeValid": true,
+     "dateValid": true,
+     "neutralSite": false,
+     "conferenceCompetition": false,
+     "playByPlayAvailable": true,
+     "recent": false,
+     "competitors": [
+      {
+       "id": "251",
+       "uid": "s:20~l:23~t:251",
+       "type": "team",
+       "order": 0,
+       "homeAway": "home",
+       "winner": true,
+       "team": {
+        "id": "251",
+        "location": "Texas",
+        "name": "Longhorns",
+        "abbreviation": "TEX",
+        "displayName": "Texas Longhorns",
+        "shortDisplayName": "Texas"
+       },
+       "score": "44"
+      },
+      {
+       "id": "68",
+       "uid": "s:20~l:23~t:68",
+       "type": "team",
+       "order": 1,
+       "homeAway": "away",
+       "winner": false,
+       "team": {
+        "id": "68",
+        "location": "Boise State",
+        "name": "Broncos",
+        "abbreviation": "BOIS",
+        "displayName": "Boise State Broncos",
+        "shortDisplayName": "Boise St"
+       },
+       "score": "18"
+      }
+     ],
+     "notes": [
+      {
+       "type": "event",
+       "headline": "College Football Playoff First Round Game"
+      }
+     ],
+     "status": {
+      "clock": 0.0,
+      "displayClock": "0:00",
+      "period": 4,
+      "type": {
+       "id": "3",
+       "name": "STATUS_FINAL",
+       "state": "post",
+       "completed": true,
+       "description": "Final",
+       "detail": "Final",
+       "shortDetail": "Final"
+      }
+     },
+     "tournamentId": 98,
+     "startDate": "2026-12-19T20:30Z",
+     "broadcast": "TNT"
+    }
+   ],
+   "status": {
+    "clock": 0.0,
+    "displayClock": "0:00",
+    "period": 4,
+    "type": {
+     "id": "3",
+     "name": "STATUS_FINAL",
+     "state": "post",
+     "completed": true,
+     "description": "Final",
+     "detail": "Final",
+     "shortDetail": "Final"
+    }
+   }
+  },
+  "cfp_quarterfinal": {
+   "id": "401874299",
+   "uid": "s:20~l:23~e:401874299",
+   "date": "2026-12-31T00:30Z",
+   "name": "Miami Hurricanes at Utah Utes",
+   "shortName": "MIA VS UTAH",
+   "season": {
+    "year": 2026,
+    "type": 3,
+    "slug": "post-season"
+   },
+   "week": {
+    "number": 1
+   },
+   "competitions": [
+    {
+     "id": "401874299",
+     "uid": "s:20~l:23~e:401874299~c:401874299",
+     "date": "2026-12-31T00:30Z",
+     "attendance": 0,
+     "type": {
+      "id": "40",
+      "abbreviation": "Major Bowl"
+     },
+     "timeValid": true,
+     "dateValid": true,
+     "neutralSite": true,
+     "conferenceCompetition": false,
+     "playByPlayAvailable": true,
+     "recent": true,
+     "competitors": [
+      {
+       "id": "254",
+       "uid": "s:20~l:23~t:254",
+       "type": "team",
+       "order": 0,
+       "homeAway": "home",
+       "team": {
+        "id": "254",
+        "location": "Utah",
+        "name": "Utes",
+        "abbreviation": "UTAH",
+        "displayName": "Utah Utes",
+        "shortDisplayName": "Utah"
+       },
+       "score": "7"
+      },
+      {
+       "id": "2390",
+       "uid": "s:20~l:23~t:2390",
+       "type": "team",
+       "order": 1,
+       "homeAway": "away",
+       "team": {
+        "id": "2390",
+        "location": "Miami",
+        "name": "Hurricanes",
+        "abbreviation": "MIA",
+        "displayName": "Miami Hurricanes",
+        "shortDisplayName": "Miami"
+       },
+       "score": "10"
+      }
+     ],
+     "notes": [
+      {
+       "type": "event",
+       "headline": "College Football Playoff Quarterfinal at the Vrbo Fiesta Bowl"
+      }
+     ],
+     "status": {
+      "clock": 120.0,
+      "displayClock": "2:00",
+      "period": 2,
+      "type": {
+       "id": "2",
+       "name": "STATUS_IN_PROGRESS",
+       "state": "in",
+       "completed": false,
+       "description": "In Progress",
+       "detail": "2:00 - 2nd Quarter",
+       "shortDetail": "2:00 - 2nd"
+      }
+     },
+     "tournamentId": 98,
+     "startDate": "2026-12-31T00:30Z",
+     "broadcast": "TNT"
+    }
+   ],
+   "status": {
+    "clock": 120.0,
+    "displayClock": "2:00",
+    "period": 2,
+    "type": {
+     "id": "2",
+     "name": "STATUS_IN_PROGRESS",
+     "state": "in",
+     "completed": false,
+     "description": "In Progress",
+     "detail": "2:00 - 2nd Quarter",
+     "shortDetail": "2:00 - 2nd"
+    }
+   }
+  },
+  "bowl": {
+   "id": "401874427",
+   "uid": "s:20~l:23~e:401874427",
+   "date": "2026-12-30T16:30Z",
+   "name": "Louisville Cardinals at Auburn Tigers",
+   "shortName": "LOU VS AUB",
+   "season": {
+    "year": 2026,
+    "type": 3,
+    "slug": "post-season"
+   },
+   "week": {
+    "number": 1
+   },
+   "competitions": [
+    {
+     "id": "401874427",
+     "uid": "s:20~l:23~e:401874427~c:401874427",
+     "date": "2026-12-30T16:30Z",
+     "attendance": 38975,
+     "type": {
+      "id": "42",
+      "abbreviation": "Bowl Game"
+     },
+     "timeValid": true,
+     "dateValid": true,
+     "neutralSite": true,
+     "conferenceCompetition": false,
+     "playByPlayAvailable": true,
+     "recent": false,
+     "competitors": [
+      {
+       "id": "2",
+       "uid": "s:20~l:23~t:2",
+       "type": "team",
+       "order": 0,
+       "homeAway": "home",
+       "winner": true,
+       "team": {
+        "id": "2",
+        "location": "Auburn",
+        "name": "Tigers",
+        "abbreviation": "AUB",
+        "displayName": "Auburn Tigers",
+        "shortDisplayName": "Auburn"
+       },
+       "score": "61"
+      },
+      {
+       "id": "97",
+       "uid": "s:20~l:23~t:97",
+       "type": "team",
+       "order": 1,
+       "homeAway": "away",
+       "winner": false,
+       "team": {
+        "id": "97",
+        "location": "Louisville",
+        "name": "Cardinals",
+        "abbreviation": "LOU",
+        "displayName": "Louisville Cardinals",
+        "shortDisplayName": "Louisville"
+       },
+       "score": "17"
+      }
+     ],
+     "notes": [
+      {
+       "type": "event",
+       "headline": "TaxSlayer Gator Bowl"
+      }
+     ],
+     "status": {
+      "clock": 0.0,
+      "displayClock": "0:00",
+      "period": 4,
+      "type": {
+       "id": "3",
+       "name": "STATUS_FINAL",
+       "state": "post",
+       "completed": true,
+       "description": "Final",
+       "detail": "Final",
+       "shortDetail": "Final"
+      }
+     },
+     "startDate": "2026-12-30T16:30Z",
+     "broadcast": "ESPN"
+    }
+   ],
+   "status": {
+    "clock": 0.0,
+    "displayClock": "0:00",
+    "period": 4,
+    "type": {
+     "id": "3",
+     "name": "STATUS_FINAL",
+     "state": "post",
+     "completed": true,
+     "description": "Final",
+     "detail": "Final",
+     "shortDetail": "Final"
+    }
+   }
+  }
+ }
+}

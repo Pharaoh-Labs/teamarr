@@ -1097,6 +1097,10 @@ CREATE TABLE IF NOT EXISTS managed_channels (
     -- the stored row on re-layout. NULL = unknown (pre-column rows, providers
     -- that do not report one) and matches no season condition.
     season_type TEXT,
+    -- ESPN tournament id of the game (#1412), set on tournament games only. A
+    -- pinned block limited to playoff games reads it to tell the College
+    -- Football Playoff from the other bowls. NULL = none or unknown.
+    tournament_id TEXT,
     -- Segment (#1018): the lowercase session/card code the channel was created
     -- for ('race', 'qualifying', 'main_card'); pinned blocks may be conditioned
     -- on it and re-layout resolves from the stored row. NULL = none, and
@@ -1279,7 +1283,7 @@ CREATE TABLE IF NOT EXISTS numbering_exceptions (
 
     -- Season condition (#950): NULL = any. Set = the pin applies only to events
     -- of that season type and outranks an unconditioned pin of the same scope.
-    season_type TEXT,                        -- 'preseason' | 'regular' | 'postseason' | 'offseason'
+    season_type TEXT,                        -- 'preseason' | 'regular' | 'postseason' | 'offseason' | 'playoff' (postseason playoff games only, #1412)
     -- Segment and keyword conditions (#1018): NULL = any. A pin with conditions is
     -- a candidate only for channels that satisfy all of them; within a scope the
     -- fixed precedence order in numbering_exceptions.py picks the winner.

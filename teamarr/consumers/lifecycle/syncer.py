@@ -157,6 +157,7 @@ class ChannelSyncer(_LifecycleHost):
                 event,
                 getattr(existing, "segment", None),
                 matched_keyword,
+                getattr(existing, "tournament_id", None),
             )
             if block_group is not None:
                 if block_group[0] is not None:
@@ -313,6 +314,15 @@ class ChannelSyncer(_LifecycleHost):
             if event_season and event_season != getattr(existing, "season_type", None):
                 db_updates["season_type"] = event_season
                 changes_made.append("season_type updated")
+
+            # Same for the tournament id (#1412): a playoff-only block resolves
+            # from the row, and the summary refresh carries no id.
+            event_tournament = getattr(event, "tournament_id", None)
+            if event_tournament and str(event_tournament) != str(
+                getattr(existing, "tournament_id", None) or ""
+            ):
+                db_updates["tournament_id"] = str(event_tournament)
+                changes_made.append("tournament_id updated")
 
             # Keep the local-broadcast fact current (#539): "Only when" stream
             # ordering conditions read it, a game can be picked up by a

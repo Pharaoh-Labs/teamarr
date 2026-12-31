@@ -74,6 +74,10 @@ const SEASON_OPTIONS: { value: string; label: string }[] = [
   { value: "preseason", label: "Preseason" },
   { value: "regular", label: "Regular season" },
   { value: "postseason", label: "Postseason" },
+  // Postseason games that are playoff games (#1412): the College Football
+  // Playoff without the other bowls, the NCAA tournament without the Crown.
+  // Elsewhere every postseason game is a playoff game.
+  { value: "playoff", label: "Postseason: playoff games only" },
 ]
 
 const KEYWORD_PRESETS: { value: string; label: string }[] = [
@@ -860,7 +864,9 @@ function AddBlockDialog({
           </div>
           <p className="text-xs text-muted-foreground -mt-2">
             A season limits the block to those games; the rest number as if the block were
-            not there. A channel group — a plain name, or a pattern with {"{sport}"},{" "}
+            not there. <em>Playoff games only</em> takes the College Football Playoff without
+            the other bowls, and the NCAA tournament; in other leagues it is the same as
+            Postseason. A channel group — a plain name, or a pattern with {"{sport}"},{" "}
             {"{league}"}, {"{league_abbrev}"} or {"{league_id}"} — sends these channels there instead of the
             group they would otherwise use, created in Dispatcharr if needed.
           </p>
