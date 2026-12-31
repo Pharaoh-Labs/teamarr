@@ -705,7 +705,9 @@ class SportsDataService:
                 if provider.supports_league(league):
                     events = provider.get_team_schedule(team_id, league, days_ahead)
                     if isinstance(events, IncompleteEvents):
-                        return IncompleteEvents(_enrich_event_teams(e) for e in events)
+                        partial = IncompleteEvents(_enrich_event_teams(e) for e in events)
+                        partial.complete_from = events.complete_from
+                        return partial
                     if events:
                         self._cache.set(
                             cache_key, [_copy_cached_event(e) for e in events], CACHE_TTL_SCHEDULE

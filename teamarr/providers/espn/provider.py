@@ -48,6 +48,11 @@ from teamarr.utilities.event_status import is_event_final, unannounced_day_start
 
 logger = logging.getLogger(__name__)
 
+# Days before today the scoreboard scan also reads when a team's past-games
+# read failed (#1407). Enough for a game that has just ended under the default
+# post-event buffer; a longer buffer is not covered and keeps the old hold.
+PAST_FALLBACK_DAYS = 3
+
 # Poll rankings (#710). ESPN's /teams/{id} payload carries no rank field for any
 # league, so TeamStats.rank has to come from the league's /rankings polls.
 #
@@ -629,16 +634,28 @@ class ESPNProvider(
                     seen_ids.add(event.id)
                     events.append(event)
 
-        # 2. Get future games from scoreboard scanning (reliable for playoffs)
-        future_events = self._scan_scoreboard_for_team(team_id, league, days_ahead, sport_league)
+        # 2. Get future games from scoreboard scanning (reliable for playoffs).
+        # When the past-games read failed (ESPN answers 500 for every rugby
+        # team schedule, #1407) the scan also covers the last few days, so a
+        # game that has just ended is still seen.
+        days_back = 0 if complete else PAST_FALLBACK_DAYS
+        future_events = self._scan_scoreboard_for_team(
+            team_id, league, days_ahead, sport_league, days_back=days_back
+        )
         for event in future_events:
             if event.id not in seen_ids:
                 seen_ids.add(event.id)
                 events.append(event)
 
         events.sort(key=lambda e: e.start_time)
-        if not complete or isinstance(future_events, IncompleteEvents):
+        if isinstance(future_events, IncompleteEvents):
             return IncompleteEvents(events)
+        if not complete:
+            # Only games older than the scan may be missing: say from when the
+            # list is whole, so a caller that needs recent games can use it.
+            partial = IncompleteEvents(events)
+            partial.complete_from = date.today() - timedelta(days=days_back)
+            return partial
         return events
 
     def _get_past_games_from_schedule(
@@ -700,8 +717,11 @@ class ESPNProvider(
         league: str,
         days_ahead: int,
         sport_league: tuple[str, str] | None = None,
+        days_back: int = 0,
     ) -> list[Event]:
         """Get future games by scanning scoreboard.
+
+        ``days_back`` starts the scan that many days before today (#1407).
 
         Scans the scoreboard for the next N days, filtering for games
         involving the specified team. This approach works for all sports
@@ -717,7 +737,7 @@ class ESPNProvider(
         today = date.today()
         complete = True
 
-        for day_offset in range(days_ahead):
+        for day_offset in range(-days_back, days_ahead):
             target_date = today + timedelta(days=day_offset)
 
             if self._cached_events_fn is not None:
