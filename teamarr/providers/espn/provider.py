@@ -515,14 +515,12 @@ class ESPNProvider(
         return list(by_id.values())
 
     def get_recent_final(self, league: str) -> Event | None:
-        """The single most-recent FINAL game, however long ago it was.
+        """Find a finished sample using the sport's supported look-back endpoint.
 
         ESPN's default scoreboard jumps to the *next* season in the deep
         offseason, so a between-seasons league (NFL in June) otherwise yields
-        only empty upcoming games. This walks back in ~35-day windows (well
-        under ESPN's ~100-event range cap) until it finds a window with finals,
-        then returns the most recent one — e.g. NFL in June → the Super Bowl.
-        Best sample, since a finished game populates every postgame variable.
+        only upcoming games. Team-sport scoreboards reject ranged dates (#873),
+        so those previews keep the candidates from the default and daily slates.
         """
         if self._cricket_series_id(league):
             return self._get_cricket_series_recent_final(league)
@@ -563,25 +561,7 @@ class ESPNProvider(
                     return max(finals, key=lambda e: e.start_time)
                 end = start
             return None
-        sport_league = self._get_sport_league_from_db(league)
-        window = timedelta(days=35)
-        end = date.today()
-        for _ in range(9):  # ~9 months back
-            start = end - window
-            data = self._client.get_scoreboard(
-                league,
-                f"{start.strftime('%Y%m%d')}-{end.strftime('%Y%m%d')}",
-                sport_league,
-                self._scoreboard_groups(league),
-            )
-            finals = []
-            for event_data in (data or {}).get("events", []):
-                event = self._parse_event(event_data, league)
-                if event and event.home_team and event.away_team and is_event_final(event):
-                    finals.append(event)
-            if finals:
-                return max(finals, key=lambda e: e.start_time)
-            end = start
+        # A rejected team-sport range can pause working daily reads for this league.
         return None
 
     def get_team_schedule(
