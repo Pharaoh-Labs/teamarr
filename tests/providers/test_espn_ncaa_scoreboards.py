@@ -5,10 +5,30 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from teamarr.consumers.matching import normalizer
 from teamarr.consumers.matching.classifier import classify_stream
 from teamarr.consumers.matching.team_matcher import MatchContext, TeamMatcher
 from teamarr.core import Event, Team
 from teamarr.providers.espn.client import COLLEGE_SCOREBOARD_GROUPS, ESPNClient, PartialScoreboard
+
+
+@pytest.fixture(autouse=True)
+def _year_less_dates_are_in_2026(monkeypatch):
+    """Pin the year a year-less stream date is read as.
+
+    The fixture stream says "@ Aug 27 7:00PM ET" and its event sits on
+    27 August 2026. The normalizer infers the year from today and reads a
+    date more than 180 days back as next year's, so the two would stop
+    lining up from late February every year (#1401).
+    """
+
+    def _in_2026(month, day):
+        try:
+            return date(2026, month, day)
+        except ValueError:
+            return None
+
+    monkeypatch.setattr(normalizer, "_infer_year_for_date", _in_2026)
 
 
 def _client_with_responses(monkeypatch, responses):
