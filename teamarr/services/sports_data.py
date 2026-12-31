@@ -869,6 +869,11 @@ class SportsDataService:
         # once the second leg is final, so they must overlay from the fresh
         # fetch; the generic branch below is additive (empty never clobbers).
         *KNOCKOUT_FIELDS,
+        # Tournament id (#1412): the summary carries it, and an event rebuilt
+        # from a match cached before the id was read has none. Without the
+        # overlay such a stream's playoff game is never recognised, for as long
+        # as the match stays cached. Additive: an empty answer keeps the old.
+        "tournament_id",
     )
 
     def refresh_event_status(self, event: Event) -> Event:

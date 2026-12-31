@@ -221,3 +221,54 @@ class TestBlockGroupAndSync:
         stored.tournament_id = CFP
         assert "tournament_id" not in written_by(_bowl_event(None), stored)
         assert "tournament_id" not in written_by(_bowl_event(CFP), stored)
+
+
+class TestCachedEventsLearnTheTournament:
+    def test_status_refresh_fills_a_missing_tournament_and_never_blanks_one(self):
+        """A match cached before the id was read rebuilds its event without it,
+        for as long as the stream keeps matching. The summary carries the id,
+        so the status refresh fills it in."""
+        from datetime import UTC, datetime
+
+        from teamarr.core import Event, EventStatus, Team
+        from teamarr.services.sports_data import SportsDataService
+        from tests.fakes import FakeCache
+
+        def event(event_id, tournament_id):
+            def team(team_id, name):
+                return Team(
+                    id=team_id,
+                    provider="espn",
+                    name=name,
+                    short_name=name,
+                    abbreviation=name[:3].upper(),
+                    league="college-football",
+                    sport="football",
+                )
+
+            return Event(
+                id=event_id,
+                provider="espn",
+                name="Miami Hurricanes at Utah Utes",
+                short_name="MIA VS UTAH",
+                league="college-football",
+                sport="football",
+                start_time=datetime(2026, 12, 31, 0, 30, tzinfo=UTC),
+                home_team=team("254", "Utah"),
+                away_team=team("2390", "Miami"),
+                status=EventStatus(state="in"),
+                season_type="postseason",
+                tournament_id=tournament_id,
+            )
+
+        def refreshed(cached_id, fresh_id, event_id):
+            provider = MagicMock()
+            provider.supports_league.return_value = True
+            provider.get_event.return_value = event(event_id, fresh_id)
+            service = SportsDataService(providers=[provider])
+            service._cache = FakeCache()
+            return service.refresh_event_status(event(event_id, cached_id)).tournament_id
+
+        assert refreshed(None, CFP, "1") == CFP
+        assert refreshed(CFP, None, "2") == CFP
+

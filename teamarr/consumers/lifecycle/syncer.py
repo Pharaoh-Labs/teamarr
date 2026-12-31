@@ -316,7 +316,8 @@ class ChannelSyncer(_LifecycleHost):
                 changes_made.append("season_type updated")
 
             # Same for the tournament id (#1412): a playoff-only block resolves
-            # from the row, and the summary refresh carries no id.
+            # from the row. An event without one (a provider answer that left
+            # it out) never blanks a stored id.
             event_tournament = getattr(event, "tournament_id", None)
             if event_tournament and str(event_tournament) != str(
                 getattr(existing, "tournament_id", None) or ""
