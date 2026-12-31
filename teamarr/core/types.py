@@ -5,7 +5,7 @@ Provider-scoped IDs: every entity carries its `id` and `provider`.
 """
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 
 # --- Canonical season_type values ---
 # Every provider normalizes its native season-type representation (ESPN
@@ -315,7 +315,15 @@ class Event:
 
 
 class IncompleteEvents(list[Event]):
-    """Usable events from a failed or partial read. Never cache as a complete slate."""
+    """Usable events from a failed or partial read. Never cache as a complete slate.
+
+    ``complete_from`` (#1407) is set on a team schedule whose past-games read
+    failed while its day-by-day read succeeded: every game from that day on is
+    in the list, and only older ones may be missing. None = nothing is known
+    to be complete.
+    """
+
+    complete_from: date | None = None
 
 
 def odds_data_has_lines(odds: dict | None) -> bool:

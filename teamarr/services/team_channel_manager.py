@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from typing import Any
@@ -51,7 +52,7 @@ from teamarr.services.team_channel_templates import (
     resolve_team_channel_logo,
     resolve_team_channel_name,
 )
-from teamarr.utilities.tz import now_utc, parse_db_timestamp, to_db_utc, to_utc
+from teamarr.utilities.tz import now_user, now_utc, parse_db_timestamp, to_db_utc, to_utc
 
 logger = logging.getLogger(__name__)
 
@@ -467,7 +468,9 @@ class TeamChannelManager:
                 schedule = self._sports_service.get_team_schedule(
                     str(provider_team_id), league, days
                 )
-                if isinstance(schedule, IncompleteEvents):
+                if isinstance(schedule, IncompleteEvents) and not self._covers_removal(
+                    schedule, timing
+                ):
                     complete = False
                 events.extend(schedule or [])
             except Exception as exc:  # noqa: BLE001 - provider blip, keep state
@@ -520,6 +523,25 @@ class TeamChannelManager:
         if upcoming is not None:
             return False, f"No game in the lifecycle window; next {to_db_utc(upcoming)} UTC"
         return False, f"No game in the next {days} days"
+
+    @staticmethod
+    def _covers_removal(schedule, timing) -> bool:
+        """Does an incomplete schedule still hold every game removal depends on?
+
+        A provider can fail to read a team's past games while reading its
+        coming days in full (ESPN's rugby team schedules, #1407). Removal only
+        asks about games that could still be inside their window: one that
+        started within the post-event buffer plus a day (its own length and
+        the same-day rule). When the list is whole from before that, the
+        missing older games cannot change the answer. Anything else is an
+        unreadable schedule and keeps the channel as it is (#826).
+        """
+        complete_from = getattr(schedule, "complete_from", None)
+        if complete_from is None:
+            return False
+        buffer_minutes = getattr(timing, "post_buffer_minutes", 0) or 0
+        days_needed = math.ceil((buffer_minutes + 24 * 60) / (24 * 60))
+        return complete_from <= now_user().date() - timedelta(days=days_needed)
 
     def _hibernate(self, conn, team: dict, remote, channel_number: int, note, result) -> None:
         """Remove the proven-owned Dispatcharr channel and keep a dormant row."""
