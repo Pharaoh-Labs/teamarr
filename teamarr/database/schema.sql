@@ -1024,6 +1024,10 @@ CREATE TABLE IF NOT EXISTS subscription_league_config (
     -- source's setting, then the global default; 1 = always include this
     -- league's postseason and All-Star games; 0 = leave them to the team filter
     bypass_filter_for_playoffs BOOLEAN DEFAULT NULL,
+    -- With the bypass on (#1416): 1 = only the league's playoff tournament
+    -- skips the team filter (CFP, March Madness); its other postseason games
+    -- follow the filter. Kept only for a league in PLAYOFF_TOURNAMENTS.
+    bypass_playoff_tournament_only BOOLEAN DEFAULT NULL,
     -- Channel creation window override (#851): NULL = use the global
     -- channel_create_timing. The buffer applies to 'before_event' only;
     -- NULL there = the global channel_pre_buffer_minutes.

@@ -53,6 +53,9 @@ class SubscriptionLeagueConfig:
     feed_separation_enabled: bool | None = None
     # #881: None inherits the source's playoff bypass, then the global default.
     bypass_filter_for_playoffs: bool | None = None
+    # #1416: with the bypass on, only the league's playoff tournament skips the
+    # team filter. Always False for a league with no narrower playoff.
+    bypass_playoff_tournament_only: bool = False
     # #851: None inherits the global channel create timing. The buffer is read
     # for 'before_event' only; None there inherits the global pre-event buffer.
     channel_create_timing: str | None = None
@@ -539,15 +542,30 @@ def upsert_league_config(
     bypass_filter_for_playoffs: bool | None = None,
     channel_create_timing: str | None = None,
     channel_pre_buffer_minutes: int | None = None,
+    bypass_playoff_tournament_only: bool = False,
 ) -> SubscriptionLeagueConfig:
-    """Create or update per-league config. Returns the saved config."""
+    """Create or update per-league config. Returns the saved config.
+
+    ``bypass_playoff_tournament_only`` (#1416) is kept only with the bypass on
+    and for a league whose postseason is wider than its playoff; anywhere else
+    it has nothing to narrow and is stored as unset.
+    """
+    from teamarr.utilities.playoffs import PLAYOFF_TOURNAMENTS
+
+    tournament_only = (
+        1
+        if bypass_playoff_tournament_only
+        and bypass_filter_for_playoffs
+        and league_code in PLAYOFF_TOURNAMENTS
+        else None
+    )
     conn.execute(
         """INSERT INTO subscription_league_config
            (league_code, channel_profile_ids, channel_group_id,
              channel_group_mode, matchup_order, included_divisions, feed_separation_enabled,
              bypass_filter_for_playoffs, channel_create_timing,
-             channel_pre_buffer_minutes)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             channel_pre_buffer_minutes, bypass_playoff_tournament_only)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(league_code) DO UPDATE SET
                channel_profile_ids = excluded.channel_profile_ids,
                channel_group_id = excluded.channel_group_id,
@@ -557,7 +575,8 @@ def upsert_league_config(
                 feed_separation_enabled = excluded.feed_separation_enabled,
                 bypass_filter_for_playoffs = excluded.bypass_filter_for_playoffs,
                 channel_create_timing = excluded.channel_create_timing,
-                channel_pre_buffer_minutes = excluded.channel_pre_buffer_minutes
+                channel_pre_buffer_minutes = excluded.channel_pre_buffer_minutes,
+                bypass_playoff_tournament_only = excluded.bypass_playoff_tournament_only
         """,
         (
             league_code,
@@ -571,6 +590,7 @@ def upsert_league_config(
             channel_create_timing,
             # The buffer means nothing without 'before_event'
             channel_pre_buffer_minutes if channel_create_timing == "before_event" else None,
+            tournament_only,
         ),
     )
     logger.info("[LEAGUE_CONFIG] Upserted config for %s", league_code)
@@ -625,6 +645,10 @@ def _build_league_config(row) -> SubscriptionLeagueConfig:
             and row["bypass_filter_for_playoffs"] is not None
             else None
         ),
+        bypass_playoff_tournament_only=(
+            "bypass_playoff_tournament_only" in row.keys()
+            and bool(row["bypass_playoff_tournament_only"])
+        ),
         channel_create_timing=(
             row["channel_create_timing"] if "channel_create_timing" in row.keys() else None
         ),
@@ -660,4 +684,13 @@ def get_league_playoff_bypass_overrides(conn: Connection) -> dict[str, bool]:
         config.league_code: config.bypass_filter_for_playoffs
         for config in get_league_configs(conn)
         if config.bypass_filter_for_playoffs is not None
+    }
+
+
+def get_playoff_tournament_only_leagues(conn: Connection) -> set[str]:
+    """Leagues whose bypass covers the playoff tournament only (#1416)."""
+    return {
+        config.league_code
+        for config in get_league_configs(conn)
+        if config.bypass_filter_for_playoffs and config.bypass_playoff_tournament_only
     }

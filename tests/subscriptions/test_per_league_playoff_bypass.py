@@ -194,3 +194,133 @@ class TestApi:
     def test_leaving_it_out_means_inherit(self, client):
         resp = client.put("/api/v1/league-configs/nfl", json={"matchup_order": "away_first"})
         assert resp.json()["bypass_filter_for_playoffs"] is None
+
+
+# --- #1416: the bypass can be kept to the league's playoff tournament ---
+
+CFP_ID = "98"
+
+
+def _bowl(event_id, tournament_id, season_type=SEASON_POSTSEASON, home="utah", away="miami"):
+    def team(team_id):
+        return Team(
+            id=team_id,
+            provider="espn",
+            name=team_id.title(),
+            short_name=team_id.title(),
+            abbreviation=team_id[:3].upper(),
+            league="college-football",
+            sport="football",
+        )
+
+    return {
+        "stream": {"id": hash(event_id) % 10_000, "name": event_id},
+        "event": Event(
+            id=event_id,
+            provider="espn",
+            name=f"{away} at {home}",
+            short_name=event_id,
+            start_time=datetime(2026, 12, 31, 0, 30, tzinfo=UTC),
+            home_team=team(home),
+            away_team=team(away),
+            status=EventStatus(state="scheduled"),
+            league="college-football",
+            sport="football",
+            season_type=season_type,
+            tournament_id=tournament_id,
+        ),
+    }
+
+
+CFB_FOLLOWED = [{"provider": "espn", "team_id": "auburn", "league": "college-football"}]
+
+
+def _kept_bowls(processor, conn, games, *, global_bypass=False):
+    settings = TeamFilterSettings(
+        enabled=True,
+        include_teams=CFB_FOLLOWED,
+        mode="include",
+        bypass_filter_for_playoffs=global_bypass,
+    )
+    with patch("teamarr.database.settings.get_team_filter_settings", return_value=settings):
+        kept, _ = processor._filter_by_teams(games, FakeGroup(), conn)
+    return [m["event"].id for m in kept]
+
+
+class TestPlayoffTournamentOnly:
+    GAMES = [
+        _bowl("cfp-quarterfinal", CFP_ID),
+        _bowl("gator-bowl", None, home="louisville", away="kentucky"),
+        _bowl("followed-bowl", None, home="auburn", away="louisville"),
+        _bowl("regular", None, SEASON_REGULAR),
+    ]
+
+    def test_only_the_playoff_skips_the_filter(self, processor, db_conn):
+        upsert_league_config(
+            db_conn,
+            "college-football",
+            bypass_filter_for_playoffs=True,
+            bypass_playoff_tournament_only=True,
+        )
+        # The other bowl is treated like a regular game: kept only with a followed team.
+        assert _kept_bowls(processor, db_conn, self.GAMES) == ["cfp-quarterfinal", "followed-bowl"]
+
+    def test_without_it_every_bowl_skips_the_filter(self, processor, db_conn):
+        upsert_league_config(db_conn, "college-football", bypass_filter_for_playoffs=True)
+        kept = _kept_bowls(processor, db_conn, self.GAMES)
+        assert kept == ["cfp-quarterfinal", "gator-bowl", "followed-bowl"]
+
+    def test_it_means_nothing_with_the_bypass_off_or_inherited(self, processor, db_conn):
+        upsert_league_config(
+            db_conn,
+            "college-football",
+            bypass_filter_for_playoffs=False,
+            bypass_playoff_tournament_only=True,
+        )
+        assert (
+            get_league_config(db_conn, "college-football").bypass_playoff_tournament_only is False
+        )
+        assert _kept_bowls(processor, db_conn, self.GAMES, global_bypass=True) == ["followed-bowl"]
+
+        upsert_league_config(db_conn, "college-football", bypass_playoff_tournament_only=True)
+        assert (
+            get_league_config(db_conn, "college-football").bypass_playoff_tournament_only is False
+        )
+        kept = _kept_bowls(processor, db_conn, self.GAMES, global_bypass=True)
+        assert kept == ["cfp-quarterfinal", "gator-bowl", "followed-bowl"]
+
+    def test_a_league_with_no_narrower_playoff_cannot_store_it(self, processor, db_conn):
+        saved = upsert_league_config(
+            db_conn, "mlb", bypass_filter_for_playoffs=True, bypass_playoff_tournament_only=True
+        )
+        assert saved.bypass_playoff_tournament_only is False
+        assert _kept(processor, db_conn, global_bypass=False, games=[MLB_PLAYOFF]) == [
+            "mlb-playoff"
+        ]
+
+    def test_an_event_cached_without_the_id_reads_it_from_the_days_events(self, processor, db_conn):
+        """A match cached before the id was read rebuilds its event without
+        it; the day's cached events carry it. No provider call is made."""
+        upsert_league_config(
+            db_conn,
+            "college-football",
+            bypass_filter_for_playoffs=True,
+            bypass_playoff_tournament_only=True,
+        )
+        fresh = _bowl("cfp-quarterfinal", CFP_ID)["event"]
+        processor._service.get_events.return_value = [fresh]
+
+        kept = _kept_bowls(processor, db_conn, [_bowl("cfp-quarterfinal", None)])
+
+        assert kept == ["cfp-quarterfinal"]
+        assert processor._service.get_events.call_args.kwargs == {"cache_only": True}
+
+    def test_an_unreadable_day_leaves_the_game_to_the_filter(self, processor, db_conn):
+        upsert_league_config(
+            db_conn,
+            "college-football",
+            bypass_filter_for_playoffs=True,
+            bypass_playoff_tournament_only=True,
+        )
+        processor._service.get_events.side_effect = RuntimeError("cache unavailable")
+        assert _kept_bowls(processor, db_conn, [_bowl("cfp-quarterfinal", None)]) == []
