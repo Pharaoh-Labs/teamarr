@@ -79,6 +79,7 @@ class FakeEvent:
     away_team: FakeTeam | None = None
     venue: str | None = None
     season_type: str | None = None
+    tournament_id: str | None = None
     broadcasts: list = field(default_factory=list)
     status: FakeStatus | None = None
     # Real Event carries this; timing.get_event_end_time() reads it to find a

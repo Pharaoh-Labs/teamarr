@@ -66,6 +66,19 @@ RANKING_PRIMARY_POLL_TYPE = "ap"
 RANKING_MAX = 25
 
 
+def _tournament_id(competition: dict) -> str | None:
+    """ESPN's tournament id for a team game, or None (#1412).
+
+    Set on tournament games only: the College Football Playoff carries one and
+    an ordinary bowl does not. It is how a pinned block tells playoff games
+    from the rest of a postseason (utilities/playoffs.py).
+    """
+    value = competition.get("tournamentId")
+    if value in (None, "", 0):
+        return None
+    return str(value)
+
+
 class ESPNProvider(
     CricketSeriesMixin, MMAParserMixin, TennisParserMixin, TournamentParserMixin, SportsProvider
 ):
@@ -1122,6 +1135,7 @@ class ESPNProvider(
                 odds_data=odds_data,
                 season_type=season_type,
                 season_year=season_year,
+                tournament_id=_tournament_id(competition),
                 series_summary=series_summary,
                 game_recap=game_recap,
                 game_event_note=game_event_note,

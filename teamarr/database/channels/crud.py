@@ -120,6 +120,7 @@ def create_managed_channel(
         "broadcast",
         "event_end_estimate",
         "season_type",
+        "tournament_id",
         "segment",
         "has_local_broadcast",
         "scheduled_delete_at",

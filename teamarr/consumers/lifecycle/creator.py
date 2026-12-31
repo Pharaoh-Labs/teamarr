@@ -16,6 +16,7 @@ from typing import Any
 from teamarr.core import Event
 from teamarr.database.channels import ManagedChannel
 from teamarr.utilities.broadcasts import has_local_broadcast
+from teamarr.utilities.playoffs import event_block_season
 from teamarr.utilities.sports import template_duration_override
 
 from ._host import _LifecycleHost
@@ -1348,7 +1349,9 @@ class ChannelCreator(_LifecycleHost):
             sport=getattr(event, "sport", None),
             home_team=event.home_team.name if getattr(event, "home_team", None) else None,
             away_team=event.away_team.name if getattr(event, "away_team", None) else None,
-            season_type=getattr(event, "season_type", None),
+            # The season as a block condition reads it (#1412): a playoff game
+            # must land in a playoff-only block from the first number.
+            season_type=event_block_season(event),
             segment=segment,
             exception_keyword=matched_keyword,
             event_id=effective_event_id,
@@ -1499,6 +1502,7 @@ class ChannelCreator(_LifecycleHost):
                 else None,
                 event_name=event.name,
                 season_type=getattr(event, "season_type", None),
+                tournament_id=getattr(event, "tournament_id", None),
                 segment=segment.lower() if segment else None,
                 has_local_broadcast=has_local_broadcast(event),
                 league=event.league,

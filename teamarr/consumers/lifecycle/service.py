@@ -25,6 +25,7 @@ from typing import Any
 
 from teamarr.templates import ContextBuilder, TemplateResolver
 from teamarr.utilities.art_url import read_art_base_url
+from teamarr.utilities.playoffs import block_season
 
 from .cleanup import ChannelCleanup
 from .creator import ChannelCreator
@@ -488,8 +489,14 @@ class ChannelLifecycleService(
         event,
         segment: str | None = None,
         exception_keyword: str | None = None,
+        stored_tournament_id: str | None = None,
     ) -> tuple[int | None, str | None] | None:
         """Channel group carried by the channel's pinned block, if any (#950).
+
+        ``stored_tournament_id`` is the channel row's (#1412), used when the
+        event carries none — an event rebuilt from a cache written before the
+        id was read. Numbering resolves from the row, so without it a playoff
+        channel could take its number from one block and its group from another.
 
         Returns ``(static_group_id, mode)`` when the block the channel numbers
         into names an output group, else None. Resolved per channel, so a
@@ -510,7 +517,11 @@ class ChannelLifecycleService(
             getattr(event, "league", None),
             home.name if home else None,
             away.name if away else None,
-            getattr(event, "season_type", None),
+            block_season(
+                getattr(event, "season_type", None),
+                getattr(event, "league", None),
+                getattr(event, "tournament_id", None) or stored_tournament_id,
+            ),
             segment=segment,
             exception_keyword=exception_keyword,
             channel_kind="event",

@@ -63,7 +63,12 @@ from sqlite3 import Connection
 logger = logging.getLogger(__name__)
 
 SCOPES = ("team", "league", "sport")
-SEASON_TYPES = ("preseason", "regular", "postseason", "offseason")
+# "playoff" (#1412) is a condition, not a season type: postseason games that are
+# playoff games (utilities/playoffs.py). A channel's season is handed to
+# ``match`` as ``block_season`` gives it, so a playoff game satisfies both the
+# postseason and the playoff condition and any other postseason game only the
+# first.
+SEASON_TYPES = ("preseason", "regular", "postseason", "offseason", "playoff")
 KEYWORD_KINDS = ("main", "any", "driver", "variant")
 CHANNEL_KINDS = ("team", "event")
 
@@ -326,6 +331,25 @@ def _next_sort_order(conn: Connection) -> int:
         "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM numbering_exceptions"
     ).fetchone()
     return int(row[0]) if row else 0
+
+
+def _season_matches(condition: str, season: str | None) -> bool:
+    """Does a channel's season (as ``block_season`` gives it) satisfy a condition?
+
+    A playoff game is a postseason game, so it satisfies a postseason
+    condition too; the reverse does not hold.
+    """
+    if condition == season:
+        return True
+    return condition == "postseason" and season == "playoff"
+
+
+def _season_specificity(condition: str | None) -> int:
+    """Playoff-only outranks postseason, which outranks no season condition."""
+    if condition is None:
+        return 0
+    return 2 if condition == "playoff" else 1
+
 
 
 def _validate(
@@ -819,7 +843,7 @@ class LaneResolver:
 
         def consider(rank: int, lst: list[NumberingException] | None) -> None:
             for e in lst or ():
-                if e.season_type is not None and e.season_type != season:
+                if e.season_type is not None and not _season_matches(e.season_type, season):
                     continue
                 if e.segments and (seg is None or seg not in e.segments):
                     continue
@@ -831,7 +855,7 @@ class LaneResolver:
                     rank,
                     -_keyword_specificity(e.keyword),
                     -int(bool(e.segments)),
-                    -int(e.season_type is not None),
+                    -_season_specificity(e.season_type),
                     -int(e.channel_kind is not None),
                     e.sort_order,
                     e.id,

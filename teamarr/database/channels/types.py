@@ -61,6 +61,7 @@ class ManagedChannel:
     event_end_estimate: datetime | None = None
     # (#950) Event season type; season-conditioned pinned blocks read it on re-layout.
     season_type: str | None = None
+    tournament_id: str | None = None  # ESPN tournament id (#1412)
     # (#1018) Session / card-segment code the channel was created for; segment-
     # conditioned pinned blocks read it on re-layout.
     segment: str | None = None
@@ -120,6 +121,7 @@ class ManagedChannel:
             sport=row.get("sport"),
             event_end_estimate=row.get("event_end_estimate"),
             season_type=row.get("season_type"),
+            tournament_id=row.get("tournament_id"),
             segment=row.get("segment"),
             has_local_broadcast=(
                 bool(row["has_local_broadcast"])

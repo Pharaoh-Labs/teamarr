@@ -178,7 +178,7 @@ def _with_counts(conn, exceptions) -> list[NumberingExceptionModel]:
             ch.get("league"),
             ch.get("home_team"),
             ch.get("away_team"),
-            ch.get("season_type"),
+            ch.get("block_season"),
             segment=ch.get("segment"),
             exception_keyword=ch.get("exception_keyword"),
             channel_kind="event",
@@ -203,7 +203,7 @@ def _member_label(conn, exc) -> str:
     name = _display_name(conn, exc)
     parts = []
     if exc.season_type:
-        parts.append(exc.season_type)
+        parts.append("playoff games" if exc.season_type == "playoff" else exc.season_type)
     if exc.segments:
         parts.append("/".join(exc.segments))
     if exc.keyword:
@@ -282,7 +282,7 @@ def preview_layout():
                 ch.get("league"),
                 ch.get("home_team"),
                 ch.get("away_team"),
-                ch.get("season_type"),
+                ch.get("block_season"),
                 segment=ch.get("segment"),
                 exception_keyword=ch.get("exception_keyword"),
                 channel_kind="event",
