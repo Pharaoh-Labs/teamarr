@@ -13,6 +13,7 @@ template that rendering will use.
 """
 
 from collections.abc import Iterable
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 
 from teamarr.templates.conditions import SELECTABLE_FIELDS, get_condition_selector
@@ -106,8 +107,8 @@ class TemplateDemand:
 
     record: bool = False
     rank: bool = False
-    opponent_stats: frozenset[str] = frozenset()
-    preview: frozenset[str] = frozenset()
+    opponent_stats: AbstractSet[str] = frozenset()
+    preview: AbstractSet[str] = frozenset()
 
     @property
     def team_stats(self) -> bool:
@@ -156,11 +157,14 @@ class _Demand:
         if suffix not in ALL_POSITIONS:
             return
         definition = get_registry().get(name)
-        if name in _RANKED_NAMES or (definition and definition.category in _STATS_CATEGORIES):
-            if name in _RANKED_NAMES or definition.category is Category.RANKINGS:
-                self.rank = True
-            else:
-                self.record = True
+        category = definition.category if definition else None
+        ranked_name = name in _RANKED_NAMES
+        if ranked_name or (category is not None and category in _STATS_CATEGORIES):
+            # A ranked article name is registered outside the statistics
+            # categories and reads the rank alone.
+            reads_rank = ranked_name or category is Category.RANKINGS
+            self.rank = self.rank or reads_rank
+            self.record = self.record or not reads_rank
             self.opponent_stats.add(suffix)
         if name in _PREVIEW_VARIABLES:
             self.preview.add(suffix)

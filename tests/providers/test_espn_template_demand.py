@@ -104,10 +104,10 @@ class Script:
             ]
             return self._json({"events": events})
         if path.endswith("/summary"):
-            return self._json(self.summaries[params["event"]])
+            return self._json(dict(self.summaries[params["event"]]))
         if path.endswith("/rankings"):
             slug = path.split("/sports/")[1].split("/")[1]
-            return self._json(self.rankings[slug])
+            return self._json(dict(self.rankings[slug]))
         if match := re.fullmatch(r".*/teams/(\d+)", path):
             # An unscripted team has no record: the provider reads it as None.
             return self._json(self.teams.get(match.group(1)) or {"team": {"record": {"items": []}}})
@@ -571,7 +571,8 @@ def test_records_only_then_a_ranking_condition_on_the_same_cache(
     assert programme.title == "No. 4 Michigan Wolverines"
     assert sorted(script.team_ids()) == both
     assert len(script.of("rankings")) == 1
-    assert service.get_team_stats(MICHIGAN[0], "ncaaf").rank == 4
+    stats = service.get_team_stats(MICHIGAN[0], "ncaaf")
+    assert stats is not None and stats.rank == 4
 
 
 def test_rank_only_then_records_read_the_poll_once(transport, monkeypatch, isolated_db, clock):
@@ -588,7 +589,8 @@ def test_rank_only_then_records_read_the_poll_once(transport, monkeypatch, isola
     assert records.title == "10-2"
     assert sorted(script.team_ids()) == sorted([MICHIGAN[0], OHIO_STATE[0]])
     assert len(script.of("rankings")) == 1
-    assert service.get_team_stats(MICHIGAN[0], "ncaaf").rank == 4
+    stats = service.get_team_stats(MICHIGAN[0], "ncaaf")
+    assert stats is not None and stats.rank == 4
 
 
 def test_one_context_builder_never_answers_a_fuller_read_with_a_partial_one(
@@ -707,6 +709,7 @@ def test_starter_team_templates_render_identically_with_fewer_optional_reads(
     for template_id, name in starters:
         with isolated_db() as conn:
             template = get_template(conn, template_id)
+            assert template is not None
             options = TeamEPGOptions(
                 template=template_to_programme_config(template),
                 filler_config=template_to_filler_config(template),

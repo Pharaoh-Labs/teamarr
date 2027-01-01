@@ -1098,12 +1098,9 @@ class SportsDataService:
                 # the polls were never consulted, not because the team is
                 # unranked.
                 if rank and stats.rank is None and cached.get(RANK_UNCHECKED):
-                    stats = self._with_rank(stats, team_id, league)
-                    self._cache.set(
-                        cache_key,
-                        {**stats_to_dict(stats), RANK_UNCHECKED: False},
-                        CACHE_TTL_TEAM_STATS,
-                    )
+                    # The poll has its own cache. Overlay it without extending
+                    # the lifetime of the cached record.
+                    return self._with_rank(stats, team_id, league)
                 return stats
 
         if not record and self.get_provider_name(league) == "espn":
