@@ -420,6 +420,7 @@ class StreamMatcher:
         name_match_enabled: bool = True,
         team_streams_enabled: bool = False,
         skip_streaming_only_team_feeds: bool = False,
+        slash_dates_day_first: bool = False,
         tennis_majors_only: bool = False,
         epg_index: "EPGProgramIndex | None" = None,
         cache: StreamMatchCache | None = None,
@@ -496,6 +497,9 @@ class StreamMatcher:
             or (custom_regex_fighters_enabled and custom_regex_fighters)
             or (custom_regex_event_name_enabled and custom_regex_event_name)
         )
+        # The source writes slash dates day/month (#1429): a per-source
+        # setting, handed to every classification of a stream name.
+        self._day_first_dates = slash_dates_day_first
         self._custom_regex = (
             CustomRegexConfig(
                 teams_pattern=custom_regex_teams,
@@ -948,6 +952,7 @@ class StreamMatcher:
             self._feed_away_terms,
             event_league_sport=event_league_sport,
             stream_id=stream_id,
+            day_first_dates=self._day_first_dates,
         )
 
         # A stream the user skipped stays skipped however it would have been
@@ -1434,7 +1439,7 @@ class StreamMatcher:
             # Racing fallback for mixed groups (see _try_racing_fallback).
             if not matched_pairs and classified.category != StreamCategory.RACING_EVENT:
                 fallback = self._try_racing_fallback(
-                    epg_input, stream_id, target_date, anchor_dt=start_dt
+                    epg_input, stream_id, target_date, anchor_dt=start_dt, guide_text=True
                 )
                 if fallback is not None:
                     matched_pairs.append(fallback)
@@ -2208,6 +2213,7 @@ class StreamMatcher:
             self._custom_regex,
             self._feed_home_terms,
             self._feed_away_terms,
+            day_first_dates=self._day_first_dates,
             event_league_sport="tennis",
         )
         if tennis_classified.category != StreamCategory.TENNIS_MATCH:
@@ -2233,8 +2239,12 @@ class StreamMatcher:
         stream_id: int,
         target_date: date,
         anchor_dt: "datetime | None" = None,
+        guide_text: bool = False,
     ) -> "tuple[MatchOutcome, ClassifiedStream] | None":
         """Racing fallback for mixed groups (#349): re-classify as racing and retry.
+
+        `guide_text` marks a programme title: the source's day/month setting
+        (#1429) is about its stream names and says nothing about a guide.
 
         In a group where team-sport leagues dominate, the dominant
         league_event_type is "team_vs_team", so a racing stream like
@@ -2267,6 +2277,7 @@ class StreamMatcher:
             self._custom_regex,
             self._feed_home_terms,
             self._feed_away_terms,
+            day_first_dates=self._day_first_dates and not guide_text,
         )
         if racing_classified.category != StreamCategory.RACING_EVENT:
             return None

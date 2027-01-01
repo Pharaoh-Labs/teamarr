@@ -295,11 +295,17 @@ _MONTH_NAMES = (
     r"Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
     r"Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?"
 )
+# The two numeric shapes whose order a stream name does not state (#1429):
+# "2/1" is 1 February for a North American provider and 2 January for most
+# others. Named so the extraction can tell which pattern a date came from.
+_NUMERIC_DATE_WITH_YEAR = r"\b(\d{1,2})[/\-](\d{1,2})[/\-](\d{2,4})\b"
+_NUMERIC_DATE_NO_YEAR = r"\b(\d{1,2})[/\-](\d{1,2})\b"
+
 DATE_PATTERNS = [
     # ISO format: 2026-01-09 (YYYY-MM-DD) - must be before MM/DD/YYYY pattern
     (r"\b(\d{4})[/\-](\d{1,2})[/\-](\d{1,2})\b", "DATE_MASK_ISO"),
     # 12/31/25, 12/31/2025 (MM/DD/YY or MM/DD/YYYY)
-    (r"\b(\d{1,2})[/\-](\d{1,2})[/\-](\d{2,4})\b", "DATE_MASK"),
+    (_NUMERIC_DATE_WITH_YEAR, "DATE_MASK"),
     # 30 @ Jun - reversed day-@-month tail (some MiLB feeds). Masking removes the
     # stray "@" so it can't beat " at " as the matchup separator. Month NAME
     # required so real matchups ("LAL @ BOS") are untouched. The month must
@@ -330,7 +336,7 @@ DATE_PATTERNS = [
     ),
     # 1/17, 12/31 (MM/DD without year) - infer year based on proximity to today
     # Must come after MM/DD/YYYY to avoid partial matches
-    (r"\b(\d{1,2})[/\-](\d{1,2})\b", "DATE_MASK_NO_YEAR"),
+    (_NUMERIC_DATE_NO_YEAR, "DATE_MASK_NO_YEAR"),
     # A camera tag is not part of the date: "CAM 01 NOV 21 01:30PM" (#1264).
     # Recognize that shape before the day-first rule can consume "01 NOV".
     (
@@ -512,7 +518,9 @@ def is_datetime_tail(text: str) -> bool:
     return not re.search(r"[a-z0-9]", result, flags=re.IGNORECASE)
 
 
-def extract_and_mask_datetime(text: str) -> tuple[str, date | None, time | None, str | None]:
+def extract_and_mask_datetime(
+    text: str, day_first: bool = False
+) -> tuple[str, date | None, time | None, str | None]:
     """Extract date/time/timezone from stream name and mask for separator detection.
 
     Masking prevents date components like "12/31" from being mistaken
@@ -520,6 +528,7 @@ def extract_and_mask_datetime(text: str) -> tuple[str, date | None, time | None,
 
     Args:
         text: Stream name
+        day_first: Read a slash-written date as day/month (#1429)
 
     Returns:
         Tuple of (masked text, extracted date, extracted time, extracted tz as IANA name)
@@ -556,7 +565,12 @@ def extract_and_mask_datetime(text: str) -> tuple[str, date | None, time | None,
             is_iso = mask == "DATE_MASK_ISO"
             no_year = mask == "DATE_MASK_NO_YEAR"
             if extracted_date is None:
-                extracted_date = _parse_date_match(match, is_iso=is_iso, no_year=no_year)
+                extracted_date = _parse_date_match(
+                    match,
+                    is_iso=is_iso,
+                    no_year=no_year,
+                    day_first=day_first and _is_slash_date(pattern, match),
+                )
             result = re.sub(pattern, " DATE_MASK ", result, count=1, flags=re.IGNORECASE)
             break
 
@@ -586,13 +600,30 @@ def extract_and_mask_datetime(text: str) -> tuple[str, date | None, time | None,
     return result, extracted_date, extracted_time, extracted_tz
 
 
-def _parse_date_match(match: re.Match, is_iso: bool = False, no_year: bool = False) -> date | None:
+def _is_slash_date(pattern: str, match: re.Match) -> bool:
+    """True for a date written with slashes, the only form `day_first` swaps (#1429).
+
+    The same two patterns also take "2-1", which is a score far more often
+    than a date, and no provider was seen writing a day-first date with dashes.
+    """
+    if pattern not in (_NUMERIC_DATE_WITH_YEAR, _NUMERIC_DATE_NO_YEAR) or "-" in match.group(0):
+        return False
+    # "24/7" is a round-the-clock channel, not 24 July.
+    return (match.group(1), match.group(2)) != ("24", "7")
+
+
+def _parse_date_match(
+    match: re.Match, is_iso: bool = False, no_year: bool = False, day_first: bool = False
+) -> date | None:
     """Parse a date from regex match.
 
     Args:
         match: Regex match object
         is_iso: True if pattern matched ISO format (YYYY-MM-DD)
         no_year: True if pattern matched MM/DD without year (infer year)
+        day_first: True when the source writes its slash dates day/month
+            (#1429). The source has one order: a date that is impossible in
+            it is not read the other way.
     """
     try:
         groups = match.groups()
@@ -627,6 +658,8 @@ def _parse_date_match(match: re.Match, is_iso: bool = False, no_year: bool = Fal
         if no_year and len(groups) >= 2:
             month = int(groups[0])
             day = int(groups[1])
+            if day_first:
+                month, day = day, month
             return _infer_year_for_date(month, day)
 
         # Numeric date patterns with year
@@ -641,6 +674,8 @@ def _parse_date_match(match: re.Match, is_iso: bool = False, no_year: bool = Fal
                 month = int(groups[0])
                 day = int(groups[1])
                 year = int(groups[2])
+                if day_first:
+                    month, day = day, month
 
                 # Handle 2-digit year
                 if year < 100:
@@ -654,15 +689,17 @@ def _parse_date_match(match: re.Match, is_iso: bool = False, no_year: bool = Fal
     return None
 
 
-def _infer_year_for_date(month: int, day: int) -> date | None:
+def _infer_year_for_date(month: int, day: int, today: date | None = None) -> date | None:
     """Infer the year for a MM/DD date based on proximity to today.
 
     For sports streams, prefer dates in the near future over past.
     If the date in current year is more than 6 months ago, assume next year.
+    `today` overrides the reference date; production leaves it None.
     """
     from datetime import datetime
 
-    today = datetime.now().date()
+    if today is None:
+        today = datetime.now().date()
     current_year = today.year
 
     try:
@@ -736,7 +773,7 @@ def _parse_time_match(match: re.Match) -> tuple[time | None, str | None]:
 _LANGUAGE_PREFIX = re.compile(r"\ben\s+espa[ñn]ol\s*[-–:]\s*", re.IGNORECASE)
 
 
-def normalize_stream(stream_name: str) -> NormalizedStream:
+def normalize_stream(stream_name: str, day_first: bool = False) -> NormalizedStream:
     """Full normalization pipeline for stream names.
 
     Applies all normalization steps in order:
@@ -748,6 +785,7 @@ def normalize_stream(stream_name: str) -> NormalizedStream:
 
     Args:
         stream_name: Raw stream name from M3U
+        day_first: The source writes its slash dates day/month (#1429)
 
     Returns:
         NormalizedStream with cleaned text and extracted metadata
@@ -793,7 +831,7 @@ def normalize_stream(stream_name: str) -> NormalizedStream:
     text = apply_city_translations(text)
 
     # Step 4: Extract and mask datetime (including timezone)
-    text, extracted_date, extracted_time, extracted_tz = extract_and_mask_datetime(text)
+    text, extracted_date, extracted_time, extracted_tz = extract_and_mask_datetime(text, day_first)
 
     # Step 5: Clean whitespace and normalize
     text = " ".join(text.split())

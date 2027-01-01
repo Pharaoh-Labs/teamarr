@@ -12,7 +12,7 @@ tester only shows that the regex MATCHED, so every shape a user would
 reasonably capture has to make it through _parse_date_string.
 """
 
-from datetime import date, datetime
+from datetime import date
 
 from teamarr.consumers.matching.classifier import (
     CustomRegexConfig,
@@ -100,16 +100,19 @@ class TestCustomDateFormats:
     def test_yearless_numeric_slash_date_parses(self):
         # Matched fine in the JS tester, silently extracted nothing before #456.
         got = self._extract(r"(?P<date>\d{1,2}/\d{1,2})(?!\d)", "MLB 7/15 Tigers vs Royals")
-        assert got == date(datetime.now().year, 7, 15)
+        # The year is the one nearest today (#1429), not always the current one.
+        assert (got.month, got.day) == (7, 15)
 
     def test_yearless_day_first_slash_date_parses(self):
         # 15/7 can't be month-first, so the %d/%m fallback picks it up.
         got = self._extract(r"(?P<date>\d{1,2}/\d{1,2})(?!\d)", "EPL 15/7 Fulham vs Burnley")
-        assert got == date(datetime.now().year, 7, 15)
+        # The year is the one nearest today (#1429), not always the current one.
+        assert (got.month, got.day) == (7, 15)
 
     def test_yearless_numeric_dash_date_parses(self):
         got = self._extract(r"(?P<date>\d{1,2}-\d{1,2})(?!\d)", "NBA 7-15 Lakers vs Celtics")
-        assert got == date(datetime.now().year, 7, 15)
+        # The year is the one nearest today (#1429), not always the current one.
+        assert (got.month, got.day) == (7, 15)
 
     def test_word_month_with_year_parses(self):
         got = self._extract(r"(?P<date>[A-Za-z]+ \d{1,2},? \d{4})", "UFC Jan 14 2026 Card")

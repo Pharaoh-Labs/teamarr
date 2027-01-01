@@ -78,6 +78,7 @@ export interface EventGroup {
   name_match_enabled: boolean
   team_streams_enabled: boolean
   skip_streaming_only_team_feeds: boolean
+  slash_dates_day_first: boolean  // (#1429) "2/1" in a stream name is 2 January
   epg_match_enabled: boolean
   // Team filtering (canonical team selection, inherited by children)
   include_teams: TeamFilterEntry[] | null
@@ -163,6 +164,7 @@ export interface EventGroupCreate {
   name_match_enabled?: boolean
   team_streams_enabled?: boolean
   skip_streaming_only_team_feeds?: boolean
+  slash_dates_day_first?: boolean
   epg_match_enabled?: boolean
   managed?: boolean  // Automate (#1079): hand the source to Automation. Omitted = unchanged.
   // Team filtering (canonical team selection, inherited by children)

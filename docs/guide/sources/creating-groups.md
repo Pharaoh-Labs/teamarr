@@ -91,8 +91,11 @@ When editing an existing source, the **Open Pattern Tester** button (edit mode o
 
 The tester also helps you *build* patterns: select text in a stream name to generate a pattern interactively, watch the **learned date format** banner confirm what Teamarr inferred from the samples, and click **Apply to Form** to copy the working patterns back into the editor.
 
-## Stream Timezone
+## Stream Timezone & Dates
 
-Optional. Declares the timezone of dates/times embedded in this source's stream names. Timezone markers in the names themselves (e.g., "ET", "PT") are auto-detected — set this only if your provider omits them and uses a different timezone than yours.
+**Stream timezone.** Optional. Declares the timezone of dates/times embedded in this source's stream names. Timezone markers in the names themselves (e.g., "ET", "PT") are auto-detected — set this only if your provider omits them and uses a different timezone than yours.
 
 For racing, this setting also decides which race weekend and which session a dated stream belongs to. Session dates are compared in your own timezone, so a stream stamped in another zone has to be placed there first. Example: you are in New York and a UK provider lists the Las Vegas race as `F1 Driver Cams: Onboard @ 22 Nov 02:30 AM London`. The race starts at 11 PM on 21 Nov in New York; read as written, 22 Nov is a day with no session and the stream does not match. With **Stream Timezone** set to `Europe/London` on that source, the stream matches the race, and a practice-night stream stamped `19 Nov 11:00 PM` lands on Practice 1 instead of Practice 2. A zone code in the name (`UTC`, `ET`, …) is used on its own and wins over this setting; a word such as "London" is not read as a zone. A name with a date but no time is compared as written.
+
+**Dates are written day/month.** Off by default. A date written with slashes is read month/day, so `2/1` is 1 February. Turn this on for a provider that writes 2 January as `2/1`; its stream names then read `21/12` as 21 December and `2/1` as 2 January. Without it, a day/month source's streams fail with **Date mismatch** during the first twelve days of each month, and carry no date at all on the other days. Only dates written with a slash are affected: a month name (`2 Jan`), an ISO date and a dotted date are read as before. Teamarr does not guess this from the stream names, because a name like `2/3` fits both orders.
+
