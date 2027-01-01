@@ -194,3 +194,25 @@ def test_fetch_xtream_programs_skips_caching_oversized_channel(tmp_path, monkeyp
     # Replace the parser now to prove the over-budget result was not reused.
     monkeypatch.setattr(epg_xtream, "parse_xmltv_programs", lambda *_: {})
     assert fetch_xtream_programs(*args, parse_cache=cache) == {}
+
+
+def test_stale_guide_keeps_programmes_but_reports_download_failure(tmp_path, monkeypatch):
+    monkeypatch.setenv("TEAMARR_CACHE_DIR", str(tmp_path))
+    cache_file = tmp_path / "xtream_acct4.xml"
+    cache_file.write_text(_XML)
+
+    def failed_download(*args, **kwargs):
+        raise OSError("network unavailable")
+
+    monkeypatch.setattr(epg_xtream.httpx, "stream", failed_download)
+    ws = datetime(2026, 6, 3, 22, tzinfo=UTC)
+    we = datetime(2026, 6, 4, 6, tzinfo=UTC)
+    reads = []
+    args = ("https://guide.example/xmltv.php", "acct4", {"ESPN.us"}, ws, we)
+    programs = fetch_xtream_programs(*args, ttl_seconds=0, on_read=reads.append)
+    assert programs["ESPN.us"]
+    assert reads == [False]
+
+    programs = fetch_xtream_programs(*args, on_read=reads.append)
+    assert programs["ESPN.us"]
+    assert reads == [False, True]
