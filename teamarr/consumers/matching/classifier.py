@@ -19,6 +19,7 @@ from typing import cast
 from teamarr.consumers.matching.normalizer import (
     QUALITY_TOKEN,
     NormalizedStream,
+    _infer_year_for_date,
     is_datetime_tail,
     normalize_stream,
 )
@@ -634,8 +635,15 @@ def infer_date_formats(
             try:
                 dt = datetime.strptime(sample, fmt)
                 if "%Y" not in fmt and "%y" not in fmt:
-                    dt = dt.replace(year=today.year)
-                parsed.append(dt.date())
+                    # Nearest year (#1429): with today's year a day-first
+                    # source's "30/12, 31/12, 01/01" scored eleven months
+                    # apart on 1 January.
+                    inferred = _infer_year_for_date(dt.month, dt.day, today)
+                    if inferred is None:
+                        raise ValueError(sample)
+                    parsed.append(inferred)
+                else:
+                    parsed.append(dt.date())
             except ValueError:
                 break
         if len(parsed) != len(cleaned):
@@ -697,9 +705,14 @@ def _parse_date_string(date_str: str, formats: list[str] | None = None) -> date 
     for fmt in formats:
         try:
             parsed = datetime.strptime(date_str, fmt)
-            # If no year in format, use current year
+            # No year in the format: the year that puts the date nearest
+            # today, as the built-in extraction does (#1429). The current
+            # year read "21/12" on 1 January as next December.
             if "%Y" not in fmt and "%y" not in fmt:
-                parsed = parsed.replace(year=datetime.now().year)
+                inferred = _infer_year_for_date(parsed.month, parsed.day)
+                if inferred is None:
+                    continue
+                return inferred
             return parsed.date()
         except ValueError:
             continue
@@ -2193,6 +2206,7 @@ def classify_stream(
     feed_away_terms: list[str] | None = None,
     event_league_sport: str | None = None,
     stream_id: int | None = None,
+    day_first_dates: bool = False,
 ) -> ClassifiedStream:
     """Classify a stream for matching strategy selection.
 
@@ -2221,12 +2235,14 @@ def classify_stream(
             league_event_type between the racing and tennis paths.
         stream_id: The stream's Dispatcharr id, written on the log line only.
             Guide text and fallback re-reads pass none.
+        day_first_dates: The stream's source writes its slash dates day/month
+            (#1429, learned per batch by `slash_dates_are_day_first`).
 
     Returns:
         ClassifiedStream with category and extracted info
     """
     # Step 1: Normalize
-    normalized = normalize_stream(stream_name)
+    normalized = normalize_stream(stream_name, day_first=day_first_dates)
 
     if custom_regex:
         _apply_custom_datetime_regex(stream_name, custom_regex, normalized)

@@ -37,6 +37,11 @@ class NormalizedStream:
     # or learned formats; False when the date came from blind per-string
     # format guessing. Unverified dates rank candidates instead of gating them.
     extracted_date_trusted: bool = True
+    # The numbers of a slash-written date as the name writes them, first,
+    # second and the year when there is one (#1429). None when the date was
+    # written any other way. `slash_dates_are_day_first` reads these across a
+    # source to decide which of the two is the day.
+    slash_date: tuple[int, int, int | None] | None = None
     extracted_time: time | None = None
     extracted_tz: str | None = None  # IANA timezone (e.g., 'America/New_York')
     league_hint: str | None = None
@@ -295,11 +300,17 @@ _MONTH_NAMES = (
     r"Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
     r"Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?"
 )
+# The two numeric shapes whose order a stream name does not state (#1429):
+# "2/1" is 1 February for a North American provider and 2 January for most
+# others. Named so the extraction can tell which pattern a date came from.
+_NUMERIC_DATE_WITH_YEAR = r"\b(\d{1,2})[/\-](\d{1,2})[/\-](\d{2,4})\b"
+_NUMERIC_DATE_NO_YEAR = r"\b(\d{1,2})[/\-](\d{1,2})\b"
+
 DATE_PATTERNS = [
     # ISO format: 2026-01-09 (YYYY-MM-DD) - must be before MM/DD/YYYY pattern
     (r"\b(\d{4})[/\-](\d{1,2})[/\-](\d{1,2})\b", "DATE_MASK_ISO"),
     # 12/31/25, 12/31/2025 (MM/DD/YY or MM/DD/YYYY)
-    (r"\b(\d{1,2})[/\-](\d{1,2})[/\-](\d{2,4})\b", "DATE_MASK"),
+    (_NUMERIC_DATE_WITH_YEAR, "DATE_MASK"),
     # 30 @ Jun - reversed day-@-month tail (some MiLB feeds). Masking removes the
     # stray "@" so it can't beat " at " as the matchup separator. Month NAME
     # required so real matchups ("LAL @ BOS") are untouched. The month must
@@ -330,7 +341,7 @@ DATE_PATTERNS = [
     ),
     # 1/17, 12/31 (MM/DD without year) - infer year based on proximity to today
     # Must come after MM/DD/YYYY to avoid partial matches
-    (r"\b(\d{1,2})[/\-](\d{1,2})\b", "DATE_MASK_NO_YEAR"),
+    (_NUMERIC_DATE_NO_YEAR, "DATE_MASK_NO_YEAR"),
     # A camera tag is not part of the date: "CAM 01 NOV 21 01:30PM" (#1264).
     # Recognize that shape before the day-first rule can consume "01 NOV".
     (
@@ -512,7 +523,9 @@ def is_datetime_tail(text: str) -> bool:
     return not re.search(r"[a-z0-9]", result, flags=re.IGNORECASE)
 
 
-def extract_and_mask_datetime(text: str) -> tuple[str, date | None, time | None, str | None]:
+def extract_and_mask_datetime(
+    text: str, day_first: bool = False
+) -> tuple[str, date | None, time | None, str | None]:
     """Extract date/time/timezone from stream name and mask for separator detection.
 
     Masking prevents date components like "12/31" from being mistaken
@@ -520,12 +533,20 @@ def extract_and_mask_datetime(text: str) -> tuple[str, date | None, time | None,
 
     Args:
         text: Stream name
+        day_first: Read a slash-written date as day/month (#1429)
 
     Returns:
         Tuple of (masked text, extracted date, extracted time, extracted tz as IANA name)
     """
+    return _extract_datetime(text, day_first)[:4]
+
+
+def _extract_datetime(
+    text: str, day_first: bool = False
+) -> tuple[str, date | None, time | None, str | None, tuple[int, int, int | None] | None]:
+    """`extract_and_mask_datetime`, plus the raw numbers of a slash-written date."""
     if not text:
-        return text, None, None, None
+        return text, None, None, None, None
 
     result = text
 
@@ -535,6 +556,7 @@ def extract_and_mask_datetime(text: str) -> tuple[str, date | None, time | None,
     extracted_date = None
     extracted_time = None
     extracted_tz = None
+    slash_date = None
 
     # Catchup metadata (#495): take date/time from the start timestamp, then
     # strip both start and stop labels entirely.
@@ -556,7 +578,13 @@ def extract_and_mask_datetime(text: str) -> tuple[str, date | None, time | None,
             is_iso = mask == "DATE_MASK_ISO"
             no_year = mask == "DATE_MASK_NO_YEAR"
             if extracted_date is None:
-                extracted_date = _parse_date_match(match, is_iso=is_iso, no_year=no_year)
+                slash_date = _slash_date_numbers(pattern, match)
+                extracted_date = _parse_date_match(
+                    match,
+                    is_iso=is_iso,
+                    no_year=no_year,
+                    day_first=day_first and slash_date is not None,
+                )
             result = re.sub(pattern, " DATE_MASK ", result, count=1, flags=re.IGNORECASE)
             break
 
@@ -583,16 +611,35 @@ def extract_and_mask_datetime(text: str) -> tuple[str, date | None, time | None,
     # Clean up multiple spaces
     result = " ".join(result.split())
 
-    return result, extracted_date, extracted_time, extracted_tz
+    return result, extracted_date, extracted_time, extracted_tz, slash_date
 
 
-def _parse_date_match(match: re.Match, is_iso: bool = False, no_year: bool = False) -> date | None:
+def _slash_date_numbers(pattern: str, match: re.Match) -> tuple[int, int, int | None] | None:
+    """The numbers of a date written with slashes, in the order written (#1429).
+
+    Only the slash form: the same patterns also take "2-1", which is a score
+    far more often than a date, and no provider was seen writing a day-first
+    date with dashes.
+    """
+    if pattern not in (_NUMERIC_DATE_WITH_YEAR, _NUMERIC_DATE_NO_YEAR) or "-" in match.group(0):
+        return None
+    groups = match.groups()
+    year = int(groups[2]) if len(groups) >= 3 else None
+    return int(groups[0]), int(groups[1]), year
+
+
+def _parse_date_match(
+    match: re.Match, is_iso: bool = False, no_year: bool = False, day_first: bool = False
+) -> date | None:
     """Parse a date from regex match.
 
     Args:
         match: Regex match object
         is_iso: True if pattern matched ISO format (YYYY-MM-DD)
         no_year: True if pattern matched MM/DD without year (infer year)
+        day_first: True when the source writes its slash dates day/month
+            (#1429). The source has one order: a date that is impossible in
+            it is not read the other way.
     """
     try:
         groups = match.groups()
@@ -627,6 +674,8 @@ def _parse_date_match(match: re.Match, is_iso: bool = False, no_year: bool = Fal
         if no_year and len(groups) >= 2:
             month = int(groups[0])
             day = int(groups[1])
+            if day_first:
+                month, day = day, month
             return _infer_year_for_date(month, day)
 
         # Numeric date patterns with year
@@ -641,6 +690,8 @@ def _parse_date_match(match: re.Match, is_iso: bool = False, no_year: bool = Fal
                 month = int(groups[0])
                 day = int(groups[1])
                 year = int(groups[2])
+                if day_first:
+                    month, day = day, month
 
                 # Handle 2-digit year
                 if year < 100:
@@ -654,15 +705,17 @@ def _parse_date_match(match: re.Match, is_iso: bool = False, no_year: bool = Fal
     return None
 
 
-def _infer_year_for_date(month: int, day: int) -> date | None:
+def _infer_year_for_date(month: int, day: int, today: date | None = None) -> date | None:
     """Infer the year for a MM/DD date based on proximity to today.
 
     For sports streams, prefer dates in the near future over past.
     If the date in current year is more than 6 months ago, assume next year.
+    `today` overrides the reference date; production leaves it None.
     """
     from datetime import datetime
 
-    today = datetime.now().date()
+    if today is None:
+        today = datetime.now().date()
     current_year = today.year
 
     try:
@@ -736,7 +789,73 @@ def _parse_time_match(match: re.Match) -> tuple[time | None, str | None]:
 _LANGUAGE_PREFIX = re.compile(r"\ben\s+espa[ñn]ol\s*[-–:]\s*", re.IGNORECASE)
 
 
-def normalize_stream(stream_name: str) -> NormalizedStream:
+# Cheap test for a name that could carry a slash-written date at all.
+_SLASH_PAIR = re.compile(r"\d/\d")
+
+# How far from today a stream's date is still taken as evidence of the order.
+_DAY_FIRST_WINDOW_DAYS = 60
+
+
+def slash_dates_are_day_first(stream_names, today: date | None = None) -> bool:
+    """Whether a source writes its slash dates day/month (#1429).
+
+    A name does not say which of "2/1" is the day, but a source writes every
+    date the same way and its dates sit around today. Both orders are tried on
+    every distinct slash date the source's names carry, and the one that puts
+    more of them within 60 days of today wins; on equal counts, the one whose
+    dates lie closer to today. That is the #474 rule for a custom date regex
+    (`infer_date_formats`), applied to the built-in extraction, and it needs
+    no day above 12: on 1 January a day-first source shows 1/1, 2/1, 3/1,
+    which read month-first are spread over three months.
+
+    Month-first stays the answer when the source has no slash dates, when the
+    two orders are equally good, and for a date that is the same either way.
+    A date impossible in one order (13/1) counts for the other only when it
+    lands near today, so "24/7" in a channel name proves nothing in January
+    and is left out altogether.
+
+    `today` overrides the reference date; production leaves it None.
+    """
+    from datetime import datetime, timedelta
+
+    samples: set[tuple[int, int, int | None]] = set()
+    for name in stream_names:
+        if not name or not _SLASH_PAIR.search(name):
+            continue
+        numbers = normalize_stream(name).slash_date
+        if numbers and numbers[:2] != (24, 7):
+            samples.add(numbers)
+    if not samples:
+        return False
+
+    if today is None:
+        today = datetime.now().date()
+    window = timedelta(days=_DAY_FIRST_WINDOW_DAYS)
+
+    def score(day_first: bool) -> tuple[int, int]:
+        in_window = 0
+        spread = 0
+        for first, second, year in samples:
+            month, day = (second, first) if day_first else (first, second)
+            if year is None:
+                parsed = _infer_year_for_date(month, day, today)
+            else:
+                if year < 100:
+                    year += 2000 if year < 50 else 1900
+                try:
+                    parsed = date(year, month, day)
+                except ValueError:
+                    parsed = None
+            if parsed is not None and abs(parsed - today) <= window:
+                in_window += 1
+                spread += abs((parsed - today).days)
+        # Ascending: most dates near today first, then the tightest cluster.
+        return -in_window, spread
+
+    return score(True) < score(False)
+
+
+def normalize_stream(stream_name: str, day_first: bool = False) -> NormalizedStream:
     """Full normalization pipeline for stream names.
 
     Applies all normalization steps in order:
@@ -748,6 +867,7 @@ def normalize_stream(stream_name: str) -> NormalizedStream:
 
     Args:
         stream_name: Raw stream name from M3U
+        day_first: The source writes its slash dates day/month (#1429)
 
     Returns:
         NormalizedStream with cleaned text and extracted metadata
@@ -793,7 +913,9 @@ def normalize_stream(stream_name: str) -> NormalizedStream:
     text = apply_city_translations(text)
 
     # Step 4: Extract and mask datetime (including timezone)
-    text, extracted_date, extracted_time, extracted_tz = extract_and_mask_datetime(text)
+    text, extracted_date, extracted_time, extracted_tz, slash_date = _extract_datetime(
+        text, day_first
+    )
 
     # Step 5: Clean whitespace and normalize
     text = " ".join(text.split())
@@ -808,6 +930,7 @@ def normalize_stream(stream_name: str) -> NormalizedStream:
         extracted_time=extracted_time,
         extracted_tz=extracted_tz,
         provider_prefix=provider_prefix,
+        slash_date=slash_date,
     )
 
 

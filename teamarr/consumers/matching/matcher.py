@@ -45,6 +45,7 @@ from teamarr.consumers.matching.constants import MATCH_WINDOW_DAYS
 from teamarr.consumers.matching.epg_index import EPGProgramIndex
 from teamarr.consumers.matching.epg_matcher import build_match_input, should_attempt
 from teamarr.consumers.matching.event_matcher import EventCardMatcher
+from teamarr.consumers.matching.normalizer import slash_dates_are_day_first
 from teamarr.consumers.matching.racing_matcher import RacingMatcher
 from teamarr.consumers.matching.result import (
     ExcludedReason,
@@ -496,6 +497,9 @@ class StreamMatcher:
             or (custom_regex_fighters_enabled and custom_regex_fighters)
             or (custom_regex_event_name_enabled and custom_regex_event_name)
         )
+        # Whether this source writes slash dates day/month (#1429); learned
+        # from each batch in match_all.
+        self._day_first_dates = False
         self._custom_regex = (
             CustomRegexConfig(
                 teams_pattern=custom_regex_teams,
@@ -628,6 +632,13 @@ class StreamMatcher:
         # how it's formatted (one 16/07 proves the source is day-first).
         if self._custom_regex is not None:
             self._custom_regex.learn_date_format(s.get("name", "") for s in streams)
+
+        # The same for the built-in extraction (#1429): "2/1" is 2 January
+        # for a provider that writes day/month, and only the source's other
+        # streams say so.
+        self._day_first_dates = slash_dates_are_day_first(s.get("name", "") for s in streams)
+        if self._day_first_dates:
+            logger.info("[CLASSIFY] Slash dates in this source are read day/month")
 
         # Prefetch events for multi-league matching (significant performance boost)
         # This fetches events ONCE for all streams instead of per-stream
@@ -948,6 +959,7 @@ class StreamMatcher:
             self._feed_away_terms,
             event_league_sport=event_league_sport,
             stream_id=stream_id,
+            day_first_dates=self._day_first_dates,
         )
 
         # A stream the user skipped stays skipped however it would have been
@@ -2208,6 +2220,7 @@ class StreamMatcher:
             self._custom_regex,
             self._feed_home_terms,
             self._feed_away_terms,
+            day_first_dates=self._day_first_dates,
             event_league_sport="tennis",
         )
         if tennis_classified.category != StreamCategory.TENNIS_MATCH:
@@ -2267,6 +2280,7 @@ class StreamMatcher:
             self._custom_regex,
             self._feed_home_terms,
             self._feed_away_terms,
+            day_first_dates=self._day_first_dates,
         )
         if racing_classified.category != StreamCategory.RACING_EVENT:
             return None
