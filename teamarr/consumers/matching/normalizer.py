@@ -623,9 +623,8 @@ def _slash_date_numbers(pattern: str, match: re.Match) -> tuple[int, int, int | 
     """
     if pattern not in (_NUMERIC_DATE_WITH_YEAR, _NUMERIC_DATE_NO_YEAR) or "-" in match.group(0):
         return None
-    groups = match.groups()
-    year = int(groups[2]) if len(groups) >= 3 else None
-    return int(groups[0]), int(groups[1]), year
+    year = int(match.group(3)) if pattern == _NUMERIC_DATE_WITH_YEAR else None
+    return int(match.group(1)), int(match.group(2)), year
 
 
 def _parse_date_match(
