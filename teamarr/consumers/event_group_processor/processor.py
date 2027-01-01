@@ -31,6 +31,7 @@ from teamarr.database.groups import (
     get_all_group_xmltv,
     get_all_groups,
     get_enabled_soccer_leagues,
+    set_slash_date_order,
     update_group_stats,
 )
 from teamarr.database.settings import get_feed_separation_settings
@@ -755,6 +756,12 @@ class EventGroupProcessor(
                 resolved_leagues=effective_leagues,
             )
             _mark("match")
+            # Keep the slash-date order this run's names showed (#1429), so a
+            # run whose names do not say reads the source the same way. Only
+            # here: the preview and the discovery scan read it and store nothing.
+            learned_order = match_result.slash_date_order
+            if learned_order is not None and learned_order != group.slash_dates_day_first:
+                set_slash_date_order(conn, group.id, learned_order)
             # Coverage = distinct streams; volume = total matched results (EPG/TEAM_ONLY
             # fan one stream out to many results, which is why the old result-count
             # numerator pushed match rate over 100%).

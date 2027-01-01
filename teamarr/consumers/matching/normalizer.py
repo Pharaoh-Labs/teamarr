@@ -791,67 +791,81 @@ _LANGUAGE_PREFIX = re.compile(r"\ben\s+espa[ñn]ol\s*[-–:]\s*", re.IGNORECASE)
 # Cheap test for a name that could carry a slash-written date at all.
 _SLASH_PAIR = re.compile(r"\d/\d")
 
-# How far from today a stream's date is still taken as evidence of the order.
-_DAY_FIRST_WINDOW_DAYS = 60
+# A stream's date is evidence of the order only this close to today. The span
+# (21 days) is shorter than the least distance between a date and its swapped
+# reading (27 days: 2 March and 3 February), so one written date can sit in
+# the window under one order only.
+_DAY_FIRST_DAYS_BACK = 7
+_DAY_FIRST_DAYS_AHEAD = 14
 
 
-def slash_dates_are_day_first(stream_names, today: date | None = None) -> bool:
-    """Whether a source writes its slash dates day/month (#1429).
+def slash_date_order(stream_names, today: date | None = None) -> bool | None:
+    """What a source's stream names say about its slash dates (#1429).
+
+    True = day/month, False = month/day, None = the names do not say.
 
     A name does not say which of "2/1" is the day, but a source writes every
-    date the same way and its dates sit around today. Both orders are tried on
-    every distinct slash date the source's names carry, and the one that puts
-    more of them within 60 days of today wins; on equal counts, the one whose
-    dates lie closer to today. That is the #474 rule for a custom date regex
-    (`infer_date_formats`), applied to the built-in extraction, and it needs
-    no day above 12: on 1 January a day-first source shows 1/1, 2/1, 3/1,
-    which read month-first are spread over three months.
+    date the same way and its streams are for the days around today. Each
+    distinct slash date the source's names carry is read both ways; a date
+    that falls between a week back and two weeks ahead under one order, and
+    not under the other, is a vote for that order. No day above 12 is needed:
+    on 1 January a day-first source shows 2/1 and 3/1, which month-first are
+    1 February and 1 March.
 
-    Month-first stays the answer when the source has no slash dates, when the
-    two orders are equally good, and for a date that is the same either way.
-    A date impossible in one order (13/1) counts for the other only when it
-    lands near today, so "24/7" in a channel name proves nothing in January
-    and is left out altogether.
+    One vote for month-first settles it: False. Day-first needs two dates
+    voting for it, or one that cannot be a month-first date at all (21/12),
+    and nothing voting against. Everything else is None: one ambiguous date,
+    dates far from today, a date that reads the same both ways, no slash
+    dates. "24/7" is never a date. The caller decides what None means; the
+    matcher keeps the order the source last showed.
 
     `today` overrides the reference date; production leaves it None.
     """
-    from datetime import datetime, timedelta
+    from datetime import datetime
 
     samples: set[tuple[int, int, int | None]] = set()
     for name in stream_names:
-        if not name or not _SLASH_PAIR.search(name):
+        if not isinstance(name, str) or not _SLASH_PAIR.search(name):
             continue
         numbers = normalize_stream(name).slash_date
-        if numbers and numbers[:2] != (24, 7):
+        if numbers and numbers[0] != numbers[1] and numbers[:2] != (24, 7):
             samples.add(numbers)
     if not samples:
-        return False
+        return None
 
     if today is None:
         today = datetime.now().date()
-    window = timedelta(days=_DAY_FIRST_WINDOW_DAYS)
 
-    def score(day_first: bool) -> tuple[int, int]:
-        in_window = 0
-        spread = 0
-        for first, second, year in samples:
-            month, day = (second, first) if day_first else (first, second)
-            if year is None:
-                parsed = _infer_year_for_date(month, day, today)
-            else:
-                if year < 100:
-                    year += 2000 if year < 50 else 1900
-                try:
-                    parsed = date(year, month, day)
-                except ValueError:
-                    parsed = None
-            if parsed is not None and abs(parsed - today) <= window:
-                in_window += 1
-                spread += abs((parsed - today).days)
-        # Ascending: most dates near today first, then the tightest cluster.
-        return -in_window, spread
+    def near_today(month: int, day: int, year: int | None) -> bool:
+        if year is None:
+            parsed = _infer_year_for_date(month, day, today)
+        else:
+            if year < 100:
+                year += 2000 if year < 50 else 1900
+            try:
+                parsed = date(year, month, day)
+            except ValueError:
+                parsed = None
+        if parsed is None:
+            return False
+        return -_DAY_FIRST_DAYS_BACK <= (parsed - today).days <= _DAY_FIRST_DAYS_AHEAD
 
-    return score(True) < score(False)
+    day_votes = 0
+    proven = False
+    for first, second, year in samples:
+        as_day_first = near_today(second, first, year)
+        as_month_first = near_today(first, second, year)
+        if as_month_first and not as_day_first:
+            return False
+        if as_day_first and not as_month_first:
+            day_votes += 1
+            proven = proven or first > 12
+    return True if day_votes >= 2 or proven else None
+
+
+def slash_dates_are_day_first(stream_names, today: date | None = None) -> bool:
+    """True when the names alone show the source writes day/month (#1429)."""
+    return slash_date_order(stream_names, today) is True
 
 
 def normalize_stream(stream_name: str, day_first: bool = False) -> NormalizedStream:

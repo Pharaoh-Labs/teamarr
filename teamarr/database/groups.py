@@ -124,6 +124,8 @@ class EventEPGGroup:
     name_match_enabled: bool = True  # (ahow) match streams that name a specific event
     team_streams_enabled: bool = False
     skip_streaming_only_team_feeds: bool = False
+    # (#1429) Slash-date order the source's names last showed; None = never.
+    slash_dates_day_first: bool | None = None
     epg_match_enabled: bool = False  # (183.6) opt this group into EPG program-data matching
     # (183.9) system group sourcing candidates from curated Dispatcharr channels
     is_channel_source: bool = False
@@ -282,6 +284,11 @@ def _row_to_group(row) -> EventEPGGroup:
             bool(row["skip_streaming_only_team_feeds"])
             if "skip_streaming_only_team_feeds" in row.keys()
             else False
+        ),
+        slash_dates_day_first=(
+            bool(row["slash_dates_day_first"])
+            if "slash_dates_day_first" in row.keys() and row["slash_dates_day_first"] is not None
+            else None
         ),
         epg_match_enabled=(
             bool(row["epg_match_enabled"]) if "epg_match_enabled" in row.keys() else False
@@ -997,6 +1004,19 @@ def set_group_enabled(conn: Connection, group_id: int, enabled: bool) -> bool:
         logger.info("[UPDATED] Event group id=%d enabled=%s", group_id, enabled)
         return True
     return False
+
+
+def set_slash_date_order(conn: Connection, group_id: int, day_first: bool) -> None:
+    """Store the slash-date order a source's stream names showed (#1429).
+
+    Written by the run, never by a user edit: it must not go through the
+    functions that claim a managed source.
+    """
+    conn.execute(
+        "UPDATE event_epg_groups SET slash_dates_day_first = ? WHERE id = ?",
+        (int(day_first), group_id),
+    )
+    conn.commit()
 
 
 def update_group_stats(

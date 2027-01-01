@@ -212,6 +212,7 @@ class StreamMatching:
             tennis_majors_only=tennis_majors_only,
             team_streams_enabled=group.team_streams_enabled,
             skip_streaming_only_team_feeds=group.skip_streaming_only_team_feeds,
+            slash_dates_day_first=getattr(group, "slash_dates_day_first", None),
             epg_index=epg_index,
             cache=cache,
         )

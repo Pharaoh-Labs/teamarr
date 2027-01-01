@@ -9,7 +9,7 @@ date regex. Stream names are from the issue's support bundle.
 """
 
 import sqlite3
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -25,6 +25,7 @@ from teamarr.consumers.matching.matcher import StreamMatcher
 from teamarr.consumers.matching.normalizer import (
     _infer_year_for_date,
     normalize_stream,
+    slash_date_order,
     slash_dates_are_day_first,
 )
 
@@ -52,54 +53,132 @@ def _month_day(name: str, day_first: bool) -> tuple[int, int] | None:
     return (extracted.month, extracted.day) if extracted else None
 
 
+def _two_years():
+    start = date(2027, 1, 1)
+    return [start + timedelta(days=n) for n in range(731)]
+
+
+def _us_names(today: date, ahead: list[int]) -> list[str]:
+    days = [today + timedelta(days=n) for n in ahead]
+    return [f"NBA {i}: Lakers vs Celtics {d.month}/{d.day} 7PM ET" for i, d in enumerate(days)]
+
+
 class TestLearningTheOrder:
     def test_early_january_day_first_source_needs_no_day_above_twelve(self):
-        assert slash_dates_are_day_first(KAYO, today=NEW_YEARS_DAY) is True
+        assert slash_date_order(KAYO, today=NEW_YEARS_DAY) is True
 
-    def test_a_single_ambiguous_date_next_to_today_is_day_first(self):
-        assert slash_dates_are_day_first(DAZN, today=NEW_YEARS_DAY) is True
+    def test_month_first_source_is_month_first(self):
+        assert slash_date_order(US_PACKAGE, today=NEW_YEARS_DAY) is False
 
-    def test_month_first_source_stays_month_first(self):
-        assert slash_dates_are_day_first(US_PACKAGE, today=NEW_YEARS_DAY) is False
+    def test_one_ambiguous_date_says_nothing(self):
+        # Day-first this is tomorrow; month-first it is a card a month out.
+        # Both are ordinary, so the names alone do not decide.
+        assert slash_date_order(DAZN, today=NEW_YEARS_DAY) is None
+        assert slash_dates_are_day_first(DAZN, today=NEW_YEARS_DAY) is False
 
     def test_a_day_above_twelve_near_today_proves_day_first(self):
         names = ["AU|Kayo 52 - Atalanta v Napoli ‧ Serie A ‧ 06:28 AM AEDT 21/12"]
-        assert slash_dates_are_day_first(names, today=date(2026, 12, 20)) is True
+        assert slash_date_order(names, today=date(2026, 12, 20)) is True
 
-    def test_consecutive_days_across_a_month_are_day_first(self):
-        # 8/8, 9/8, 10/8 on 9 August: all three inside the window either way
-        # (8 Aug, 8 Sep, 8 Oct); the tighter reading wins (#553's case).
+    def test_consecutive_days_are_day_first(self):
         names = ["A v B 8/8", "C v D 9/8", "E v F 10/8"]
-        assert slash_dates_are_day_first(names, today=date(2026, 8, 9)) is True
+        assert slash_date_order(names, today=date(2026, 8, 9)) is True
 
-    def test_same_either_way_and_no_dates_are_month_first(self):
-        assert slash_dates_are_day_first(["A v B 1/1"], today=NEW_YEARS_DAY) is False
-        assert slash_dates_are_day_first(["A v B", "", None], today=NEW_YEARS_DAY) is False
+    def test_same_either_way_and_no_dates_say_nothing(self):
+        assert slash_date_order(["A v B 1/1"], today=NEW_YEARS_DAY) is None
+        assert slash_date_order(["A v B", "", None], today=NEW_YEARS_DAY) is None
 
-    def test_a_24_7_channel_proves_nothing(self):
-        names = ["24/7 NBA Replays", "Lakers vs Celtics 7/20", "Knicks vs Nets 7/21"]
-        assert slash_dates_are_day_first(names, today=date(2026, 7, 20)) is False
-        assert slash_dates_are_day_first(["24/7 NBA Replays"], today=date(2026, 7, 20)) is False
-
-    def test_a_far_off_date_proves_nothing(self):
-        # The only slash date in the source is months away: no evidence.
+    def test_a_far_off_date_says_nothing(self):
         names = ["FA Cup 01 | Chelsea 15:00 Manchester City 16/05"]
-        assert slash_dates_are_day_first(names, today=NEW_YEARS_DAY) is False
-
-    def test_dashes_are_not_read_as_evidence(self):
-        # "2-1" is taken by the same pattern and is a score far more often.
-        names = ["A v B 2-1", "C v D 3-1", "E v F 13-1"]
-        assert slash_dates_are_day_first(names, today=NEW_YEARS_DAY) is False
+        assert slash_date_order(names, today=NEW_YEARS_DAY) is None
 
     def test_a_date_written_another_way_is_not_a_sample(self):
         # The dotted date is read first; "12/31" in the title is not the date.
         name = "ESPN UNLTD 030: Soccer: 12/31 - ESPN FC (12.31 12:00 PM ET)"
         assert normalize_stream(name).slash_date is None
 
+    def test_dashes_are_not_read_as_evidence(self):
+        # "2-1" is taken by the same pattern and is a score far more often.
+        names = ["A v B 2-1", "C v D 3-1", "E v F 13-1"]
+        assert slash_date_order(names, today=NEW_YEARS_DAY) is None
+
     def test_slash_dates_with_a_year(self):
         names = ["A v B 02/01/2027", "C v D 03/01/27"]
-        assert slash_dates_are_day_first(names, today=NEW_YEARS_DAY) is True
-        assert slash_dates_are_day_first(["A v B 01/02/2027"], today=date(2027, 1, 2)) is False
+        assert slash_date_order(names, today=NEW_YEARS_DAY) is True
+        assert slash_date_order(["A v B 01/02/2027"], today=date(2027, 1, 2)) is False
+
+
+class TestMonthFirstSourcesAreNeverFlipped:
+    """The cases an adversarial pass broke the first version with."""
+
+    def test_a_single_card_four_weeks_out(self):
+        names = ["UFC 325: Main Card 2/1 10:00PM ET", "UFC 325: Prelims 2/1 8:00PM ET"]
+        assert slash_date_order(names, today=date(2027, 1, 4)) is not True
+
+    def test_a_date_with_a_year_a_month_out(self):
+        names = ["A v B 03/03/2027", "C v D 04/02/2027"]
+        assert slash_date_order(names, today=date(2027, 3, 3)) is not True
+
+    def test_feed_numbers_beside_real_dates(self):
+        names = [
+            "NBA 0: Lakers vs Celtics 3/2 7:00PM ET",
+            "NBA 1: Lakers vs Celtics 3/3 7:00PM ET",
+            "NHL: Bruins vs Rangers (Feed 1/3)",
+            "NHL: Bruins vs Rangers (Feed 2/3)",
+            "NHL: Bruins vs Rangers (Feed 3/3)",
+        ]
+        assert slash_date_order(names, today=date(2027, 3, 2)) is False
+
+    def test_an_aspect_ratio_beside_real_dates(self):
+        names = [
+            "NBA 0: Lakers vs Celtics 8/6 7:00PM ET",
+            "NBA 1: Lakers vs Celtics 8/7 7:00PM ET",
+            "Test 16/9",
+        ]
+        assert slash_date_order(names, today=date(2027, 8, 6)) is False
+
+    def test_a_24_7_channel_is_never_a_date(self):
+        assert slash_date_order(["24/7 NBA Replays"], today=date(2026, 7, 20)) is None
+
+    @pytest.mark.parametrize(
+        "ahead", [[0], [1], [7], [0, 1], [0, 1, 2], list(range(7)), [21], [28], [21, 28]]
+    )
+    def test_every_day_of_two_years(self, ahead):
+        for today in _two_years():
+            assert slash_date_order(_us_names(today, ahead), today=today) is not True, today
+
+    @pytest.mark.parametrize("ahead", [[0, 1], [0, 1, 2], list(range(7))])
+    @pytest.mark.parametrize(
+        "noise",
+        [
+            ["X (Feed 1/3)", "X (Feed 2/3)", "X (Feed 3/3)"],
+            ["ESPN 1/2", "ESPN 2/2"],
+            ["Test 16/9"],
+            ["Odds 15/2"],
+            ["MLB Record 10/2"],
+        ],
+    )
+    def test_every_day_of_two_years_with_other_numbers_in_the_names(self, ahead, noise):
+        # A source that shows one real date near today is settled by it,
+        # whatever else its names carry.
+        for today in _two_years():
+            names = _us_names(today, ahead) + noise
+            assert slash_date_order(names, today=today) is False, today
+
+    def test_known_exposure_no_readable_date_and_two_other_numbers(self):
+        # The only date reads the same both ways, and two feed numbers fall
+        # near today as day/month. Nothing says month-first, so the names
+        # read day-first until the next date that differs (the next day).
+        names = ["NBA: Lakers vs Celtics 3/3 7PM ET", "X (Feed 1/3)", "X (Feed 2/3)"]
+        assert slash_date_order(names, today=date(2027, 3, 3)) is True
+        names[0] = "NBA: Lakers vs Celtics 3/4 7PM ET"
+        assert slash_date_order(names, today=date(2027, 3, 4)) is False
+
+    def test_a_day_first_source_with_three_days_listed_is_always_seen(self):
+        for today in _two_years():
+            days = [today + timedelta(days=n) for n in range(3)]
+            names = [f"Arsenal v Chelsea {d.day}/{d.month}" for d in days]
+            assert slash_date_order(names, today=today) is True, today
 
 
 class TestReadingTheDate:
@@ -154,7 +233,8 @@ def _db_factory():
     return conn
 
 
-def _classified_with(monkeypatch, names: list[str]) -> list[bool]:
+def _run_batch(monkeypatch, names: list[str], remembered: bool | None = None):
+    """Match a batch; return (day_first flag each stream was classified with, verdict)."""
     seen: list[bool] = []
     real = matcher_module.classify_stream
 
@@ -171,26 +251,70 @@ def _classified_with(monkeypatch, names: list[str]) -> list[bool]:
         group_id=1,
         search_leagues=["eng.1"],
         include_leagues=["eng.1"],
+        slash_dates_day_first=remembered,
     )
-    matcher.match_all([{"id": i, "name": n} for i, n in enumerate(names, 1)], date.today())
-    return seen
+    result = matcher.match_all([{"id": i, "name": n} for i, n in enumerate(names, 1)], date.today())
+    return seen, result.slash_date_order
+
+
+def _dated(offsets: list[int], day_first: bool) -> list[str]:
+    """Stream names for today + offsets, skipping days that read the same both ways."""
+    days = [date.today() + timedelta(days=n) for n in offsets]
+    days = [d for d in days if d.day != d.month]
+    fmt = (lambda d: f"{d.day}/{d.month}") if day_first else (lambda d: f"{d.month}/{d.day}")
+    return [f"Arsenal vs Chelsea {fmt(d)}" for d in days]
 
 
 class TestMatcherBatch:
-    def _near_today(self, day_first: bool) -> list[str]:
-        today = date.today()
-        # A day and month that differ, so the two readings are two dates.
-        days = [today.replace(day=d) for d in (1, 2, 3) if d != today.month][:2]
-        fmt = (lambda d: f"{d.day}/{d.month}") if day_first else (lambda d: f"{d.month}/{d.day}")
-        return [f"Arsenal vs Chelsea {fmt(d)}" for d in days]
-
     def test_day_first_batch_is_classified_day_first(self, monkeypatch):
-        seen = _classified_with(monkeypatch, self._near_today(day_first=True))
+        seen, verdict = _run_batch(monkeypatch, _dated([0, 1, 2, 3], day_first=True))
+        assert verdict is True
         assert seen and all(seen)
 
     def test_month_first_batch_is_unchanged(self, monkeypatch):
-        seen = _classified_with(monkeypatch, self._near_today(day_first=False))
+        seen, verdict = _run_batch(monkeypatch, _dated([0, 1, 2, 3], day_first=False))
+        assert verdict is False
         assert seen and not any(seen)
+
+    def test_a_batch_that_says_nothing_keeps_the_remembered_order(self, monkeypatch):
+        names = ["Arsenal vs Chelsea", "Leeds vs Everton 1/1"]
+        seen, verdict = _run_batch(monkeypatch, names, remembered=True)
+        assert verdict is None
+        assert seen and all(seen)
+
+    def test_a_batch_that_says_nothing_is_month_first_when_nothing_is_remembered(self, monkeypatch):
+        seen, verdict = _run_batch(monkeypatch, ["Arsenal vs Chelsea", "Leeds vs Everton 1/1"])
+        assert verdict is None
+        assert seen and not any(seen)
+
+    def test_a_month_first_vote_overrides_a_remembered_day_first(self, monkeypatch):
+        names = _dated([0, 1, 2, 3], day_first=False)
+        seen, verdict = _run_batch(monkeypatch, names, remembered=True)
+        assert verdict is False
+        assert seen and not any(seen)
+
+
+class TestRememberedOnTheSource:
+    def test_round_trip_and_default(self):
+        from teamarr.database.groups import get_group, set_slash_date_order
+
+        conn = _db_factory()
+        conn.execute("INSERT INTO event_epg_groups (id, name, leagues) VALUES (1, 'Kayo', '[]')")
+        assert get_group(conn, 1).slash_dates_day_first is None
+        set_slash_date_order(conn, 1, True)
+        assert get_group(conn, 1).slash_dates_day_first is True
+        set_slash_date_order(conn, 1, False)
+        assert get_group(conn, 1).slash_dates_day_first is False
+
+    def test_storing_the_order_does_not_claim_a_managed_source(self):
+        from teamarr.database.groups import get_group, set_slash_date_order
+
+        conn = _db_factory()
+        conn.execute(
+            "INSERT INTO event_epg_groups (id, name, leagues, managed) VALUES (1, 'Kayo', '[]', 1)"
+        )
+        set_slash_date_order(conn, 1, True)
+        assert get_group(conn, 1).managed is True
 
 
 # ---------------------------------------------------------------------------
