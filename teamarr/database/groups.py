@@ -124,8 +124,8 @@ class EventEPGGroup:
     name_match_enabled: bool = True  # (ahow) match streams that name a specific event
     team_streams_enabled: bool = False
     skip_streaming_only_team_feeds: bool = False
-    # (#1429) Slash-date order the source's names last showed; None = never.
-    slash_dates_day_first: bool | None = None
+    # (#1429) The source writes slash dates day/month ("2/1" = 2 January).
+    slash_dates_day_first: bool = False
     epg_match_enabled: bool = False  # (183.6) opt this group into EPG program-data matching
     # (183.9) system group sourcing candidates from curated Dispatcharr channels
     is_channel_source: bool = False
@@ -286,9 +286,7 @@ def _row_to_group(row) -> EventEPGGroup:
             else False
         ),
         slash_dates_day_first=(
-            bool(row["slash_dates_day_first"])
-            if "slash_dates_day_first" in row.keys() and row["slash_dates_day_first"] is not None
-            else None
+            bool(row["slash_dates_day_first"]) if "slash_dates_day_first" in row.keys() else False
         ),
         epg_match_enabled=(
             bool(row["epg_match_enabled"]) if "epg_match_enabled" in row.keys() else False
@@ -639,6 +637,7 @@ def create_group(
     name_match_enabled: bool = True,
     team_streams_enabled: bool = False,
     skip_streaming_only_team_feeds: bool = False,
+    slash_dates_day_first: bool = False,
     epg_match_enabled: bool = False,
     is_channel_source: bool = False,
     # Team filtering
@@ -702,11 +701,12 @@ def create_group(
             custom_regex_fighters, custom_regex_fighters_enabled,
             custom_regex_event_name, custom_regex_event_name_enabled,
             skip_builtin_filter, name_match_enabled, team_streams_enabled, skip_streaming_only_team_feeds,
+            slash_dates_day_first,
             epg_match_enabled, is_channel_source,
             include_teams, exclude_teams, team_filter_mode, bypass_filter_for_playoffs,
             channel_sort_order, overlap_handling, enabled,
             subscription_leagues, subscription_soccer_mode, subscription_soccer_followed_teams
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",  # noqa: E501
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",  # noqa: E501
         (
             name,
             display_name,
@@ -748,6 +748,7 @@ def create_group(
             int(name_match_enabled),
             int(team_streams_enabled),
             int(skip_streaming_only_team_feeds),
+            int(slash_dates_day_first),
             int(epg_match_enabled),
             int(is_channel_source),
             json.dumps(include_teams) if include_teams else None,
@@ -819,6 +820,7 @@ def update_group(
     name_match_enabled: bool | None = None,
     team_streams_enabled: bool | None = None,
     skip_streaming_only_team_feeds: bool | None = None,
+    slash_dates_day_first: bool | None = None,
     epg_match_enabled: bool | None = None,
     # Team filtering
     include_teams: list[dict] | None = None,
@@ -933,6 +935,7 @@ def update_group(
     builder.set_("name_match_enabled", name_match_enabled, encoder=int)
     builder.set_("team_streams_enabled", team_streams_enabled, encoder=int)
     builder.set_("skip_streaming_only_team_feeds", skip_streaming_only_team_feeds, encoder=int)
+    builder.set_("slash_dates_day_first", slash_dates_day_first, encoder=int)
     builder.set_("epg_match_enabled", epg_match_enabled, encoder=int)
 
     # Team filtering — empty list semantics: empty list also means "clear".
@@ -1004,19 +1007,6 @@ def set_group_enabled(conn: Connection, group_id: int, enabled: bool) -> bool:
         logger.info("[UPDATED] Event group id=%d enabled=%s", group_id, enabled)
         return True
     return False
-
-
-def set_slash_date_order(conn: Connection, group_id: int, day_first: bool) -> None:
-    """Store the slash-date order a source's stream names showed (#1429).
-
-    Written by the run, never by a user edit: it must not go through the
-    functions that claim a managed source.
-    """
-    conn.execute(
-        "UPDATE event_epg_groups SET slash_dates_day_first = ? WHERE id = ?",
-        (int(day_first), group_id),
-    )
-    conn.commit()
 
 
 def update_group_stats(

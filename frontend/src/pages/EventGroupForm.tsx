@@ -217,6 +217,7 @@ export function EventGroupForm() {
         name_match_enabled: group.name_match_enabled,
         team_streams_enabled: group.team_streams_enabled,
         skip_streaming_only_team_feeds: group.skip_streaming_only_team_feeds,
+        slash_dates_day_first: group.slash_dates_day_first,
         epg_match_enabled: group.epg_match_enabled,
         managed: group.managed ?? false,
         // Team filtering
@@ -1250,7 +1251,7 @@ export function EventGroupForm() {
           </CollapsibleSection>}
 
           {/* Stream Timezone */}
-          {!isChannelSource && <CollapsibleSection title="Stream Timezone" defaultCollapsed persistKey="sources-form.timezone">
+          {!isChannelSource && <CollapsibleSection title="Stream Timezone & Dates" defaultCollapsed persistKey="sources-form.timezone">
               <StreamTimezoneSelector
                 value={formData.stream_timezone ?? null}
                 onChange={(tz) => setFormData({ ...formData, stream_timezone: tz })}
@@ -1258,6 +1259,21 @@ export function EventGroupForm() {
               <p className="text-xs text-muted-foreground mt-2">
                 Optional. Timezone markers (e.g., "ET", "PT") are auto-detected. Set this only if your provider omits them and uses a different timezone than yours.
               </p>
+              <div className="mt-4 flex items-center gap-2">
+                <Switch
+                  id="slash-dates-day-first"
+                  checked={formData.slash_dates_day_first ?? false}
+                  onCheckedChange={(checked) => setFormData({ ...formData, slash_dates_day_first: checked })}
+                />
+                <div>
+                  <Label htmlFor="slash-dates-day-first" className="font-normal">
+                    Dates are written day/month
+                  </Label>
+                  <p className="text-xs text-muted-foreground">
+                    Turn on when this provider writes 2 January as "2/1". Off reads "2/1" as 1 February. Only dates written with a slash are affected.
+                  </p>
+                </div>
+              </div>
           </CollapsibleSection>}
 
           {/* Actions */}

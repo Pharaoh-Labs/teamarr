@@ -45,7 +45,6 @@ from teamarr.consumers.matching.constants import MATCH_WINDOW_DAYS
 from teamarr.consumers.matching.epg_index import EPGProgramIndex
 from teamarr.consumers.matching.epg_matcher import build_match_input, should_attempt
 from teamarr.consumers.matching.event_matcher import EventCardMatcher
-from teamarr.consumers.matching.normalizer import slash_date_order
 from teamarr.consumers.matching.racing_matcher import RacingMatcher
 from teamarr.consumers.matching.result import (
     ExcludedReason,
@@ -238,11 +237,6 @@ class BatchMatchResult:
     cache_hits: int = 0
     cache_misses: int = 0
 
-    # What this batch's names said about the source's slash dates (#1429):
-    # True day/month, False month/day, None nothing. The processor stores a
-    # verdict on the source so a later batch that says nothing keeps it.
-    slash_date_order: bool | None = None
-
     # Aggregated stats
     aggregator: ResultAggregator = field(default_factory=ResultAggregator)
 
@@ -426,7 +420,7 @@ class StreamMatcher:
         name_match_enabled: bool = True,
         team_streams_enabled: bool = False,
         skip_streaming_only_team_feeds: bool = False,
-        slash_dates_day_first: bool | None = None,
+        slash_dates_day_first: bool = False,
         tennis_majors_only: bool = False,
         epg_index: "EPGProgramIndex | None" = None,
         cache: StreamMatchCache | None = None,
@@ -503,12 +497,9 @@ class StreamMatcher:
             or (custom_regex_fighters_enabled and custom_regex_fighters)
             or (custom_regex_event_name_enabled and custom_regex_event_name)
         )
-        # Whether this source writes slash dates day/month (#1429). Each
-        # batch is asked in match_all; a batch that does not say keeps the
-        # order the source last showed (`slash_dates_day_first`, stored on
-        # the source by the processor).
-        self._remembered_day_first = slash_dates_day_first
-        self._day_first_dates = bool(slash_dates_day_first)
+        # The source writes slash dates day/month (#1429): a per-source
+        # setting, handed to every classification of a stream name.
+        self._day_first_dates = slash_dates_day_first
         self._custom_regex = (
             CustomRegexConfig(
                 teams_pattern=custom_regex_teams,
@@ -642,20 +633,6 @@ class StreamMatcher:
         if self._custom_regex is not None:
             self._custom_regex.learn_date_format(s.get("name", "") for s in streams)
 
-        # The same for the built-in extraction (#1429): "2/1" is 2 January
-        # for a provider that writes day/month, and only the source's other
-        # streams say so.
-        learned_order = slash_date_order(s.get("name", "") for s in streams)
-        self._learned_slash_order = learned_order
-        self._day_first_dates = (
-            learned_order if learned_order is not None else bool(self._remembered_day_first)
-        )
-        if learned_order is not None and learned_order != bool(self._remembered_day_first):
-            logger.info(
-                "[CLASSIFY] Slash dates in this source are read %s",
-                "day/month" if learned_order else "month/day",
-            )
-
         # Prefetch events for multi-league matching (significant performance boost)
         # This fetches events ONCE for all streams instead of per-stream
         if len(self._search_leagues) > 1:
@@ -676,7 +653,6 @@ class StreamMatcher:
             target_date=target_date,
             leagues_searched=self._search_leagues,
             include_leagues=list(self._include_leagues),
-            slash_date_order=self._learned_slash_order,
         )
 
         total_streams = len(streams)
