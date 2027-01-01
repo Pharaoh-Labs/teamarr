@@ -2,6 +2,7 @@
 
 import json
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from threading import Barrier
@@ -11,12 +12,22 @@ import httpx
 import pytest
 
 from teamarr.consumers.cache.refresh import CacheRefresher
+from teamarr.consumers.event_group_processor import EventGroupProcessor
+from teamarr.consumers.filler.event_filler import (
+    EventFillerConfig,
+    EventFillerGenerator,
+    EventFillerOptions,
+)
+from teamarr.consumers.filler.generator import FillerGenerator
 from teamarr.consumers.generation import run_full_generation
+from teamarr.core.filler_types import FillerConfig, FillerType
+from teamarr.core.types import EventStatus
 from teamarr.database import get_db, init_db
 from teamarr.providers import base_client
 from teamarr.providers.espn import ESPNClient, ESPNProvider
 from teamarr.services.league_mappings import LeagueMappingService
 from teamarr.services.sports_data import SportsDataService
+from teamarr.templates.context import GameContext, TeamChannelContext, TemplateContext
 from teamarr.utilities import call_metrics as metrics
 from tests.fakes import FakeCache
 
@@ -179,11 +190,11 @@ def _service(monkeypatch):
     return SportsDataService(providers=[provider])
 
 
-def _nfl_payloads():
+def _nfl_payloads(start=None):
     path = Path(__file__).parent / "fixtures" / "espn_nfl_summary_odds_reshape_2026.json"
     summary = json.loads(path.read_text())
     competition = summary["header"]["competitions"][0]
-    start = datetime.now(UTC) + timedelta(hours=5)
+    start = start or datetime.now(UTC) + timedelta(hours=5)
     competition["date"] = start.isoformat()
     for competitor in competition["competitors"]:
         competitor["team"]["shortDisplayName"] = competitor["team"]["name"]
@@ -212,6 +223,148 @@ def test_lifecycle_and_preview_share_one_summary(transport, monkeypatch):
         assert preview.id == event.id
     assert attempts.snapshot() == {"generation:lifecycle_status:nfl:summary": 1}
     assert len(sends) == 1
+
+
+@pytest.fixture
+def summary_case(transport, monkeypatch, isolated_db):
+    summary, raw, start = _nfl_payloads(datetime(2026, 11, 16, 17, tzinfo=UTC))
+    summary["header"]["competitions"][0]["status"]["type"] = {
+        "name": "STATUS_FINAL",
+        "state": "post",
+        "completed": True,
+    }
+
+    def respond(request):
+        assert request.url.path.endswith("/football/nfl/summary")
+        assert request.url.params["event"] == raw["id"]
+        return httpx.Response(200, json=summary)
+
+    sends = transport(respond)
+    service = _service(monkeypatch)
+    event = service._providers[0]._parse_event(raw, "nfl")
+    assert event is not None
+    event = replace(event, status=EventStatus(state="in"))
+    monkeypatch.setattr(
+        "teamarr.consumers.event_group_processor.matching.now_user",
+        lambda: start + timedelta(hours=1),
+    )
+    return service, event, sends
+
+
+FINAL_ROW = {"condition": "is_final", "priority": 50, "template": "Refreshed final"}
+
+
+def _render_event_postgame(service, event):
+    end = event.start_time + timedelta(hours=3)
+    programmes = (
+        EventFillerGenerator(service)
+        .generate_with_counts(
+            event,
+            "event",
+            config=EventFillerConfig(pregame_enabled=False, postgame_rows=[FINAL_ROW]),
+            options=EventFillerOptions(
+                epg_start=end,
+                epg_end=end + timedelta(hours=1),
+                event_end_override=end,
+            ),
+        )
+        .programmes
+    )
+    assert programmes
+    assert {p.description for p in programmes} == {"Refreshed final"}
+
+
+def _refresh_for_lifecycle(service, event, db):
+    processor = EventGroupProcessor(db, service=service)
+    with db() as conn:
+        (match,) = processor._enrich_matched_events([{"event": event}], conn)
+    assert match["event"].status.state == "final"
+
+
+@pytest.mark.parametrize(
+    "callers",
+    [("filler",), ("lifecycle",), ("lifecycle", "filler"), ("filler", "lifecycle")],
+    ids=["cold-event-filler", "cold-lifecycle", "shared-lifecycle-first", "shared-filler-first"],
+)
+def test_event_postgame_and_lifecycle_summary_attribution(summary_case, isolated_db, callers):
+    service, event, sends = summary_case
+    with metrics.attempt_scope(metrics.Trigger.GENERATION) as attempts:
+        for caller in callers:
+            if caller == "filler":
+                _render_event_postgame(service, event)
+            else:
+                _refresh_for_lifecycle(service, event, isolated_db)
+    consumer = "template_rendering" if callers[0] == "filler" else "lifecycle_status"
+    breakdown = attempts.snapshot()
+    assert breakdown == {f"generation:{consumer}:nfl:summary": 1}
+    assert sum(breakdown.values()) == len(sends)
+
+
+@pytest.mark.parametrize("filler_type", [FillerType.POSTGAME, FillerType.IDLE])
+def test_cold_team_filler_summary_attribution(summary_case, filler_type):
+    service, event, sends = summary_case
+    context = TemplateContext(
+        game_context=None,
+        team_stats=None,
+        team_config=TeamChannelContext(
+            team_id=event.home_team.id,
+            team_name=event.home_team.name,
+            league=event.league,
+            sport=event.sport,
+        ),
+        last_game=GameContext(
+            event=event, is_home=True, team=event.home_team, opponent=event.away_team
+        ),
+    )
+    start = event.start_time + timedelta(hours=3)
+    with metrics.attempt_scope(metrics.Trigger.GENERATION) as attempts:
+        programmes = FillerGenerator(service)._create_filler_programmes(
+            start_dt=start,
+            end_dt=start + timedelta(hours=1),
+            filler_type=filler_type,
+            context=context,
+            config=FillerConfig(postgame_rows=[FINAL_ROW], idle_rows=[FINAL_ROW]),
+            channel_id="team",
+            logo_url=None,
+        )
+    assert programmes
+    assert {p.description for p in programmes} == {"Refreshed final"}
+    breakdown = attempts.snapshot()
+    assert breakdown == {"generation:template_rendering:nfl:summary": 1}
+    assert sum(breakdown.values()) == len(sends)
+
+
+def test_franchise_summaries_have_distinct_leagues_and_the_cricket_panel_is_shared(
+    transport,
+    isolated_db,
+):
+    summary, _, start = _nfl_payloads()
+
+    def respond(request):
+        if request.url.path.endswith("/scorepanel"):
+            return httpx.Response(200, json={"scores": []})
+        return httpx.Response(200, json=summary)
+
+    sends = transport(respond)
+    provider = ESPNProvider(league_mapping_source=LeagueMappingService(isolated_db))
+    with metrics.attempt_scope(metrics.Trigger.GENERATION) as attempts:
+        for league, event_id in [("bbl", "987654"), ("sa20", "876543")]:
+            event = provider.get_event(event_id, league)
+            assert event and (event.id, event.league) == (event_id, league)
+        assert provider.get_events("cricket-odi", start.date()) == []
+        assert provider.get_events("cricket-t20i", start.date()) == []
+    assert [request.url.path.split("/sports/")[1] for request in sends] == [
+        "cricket/8044/summary",
+        "cricket/21275/summary",
+        "cricket/scorepanel",
+    ]
+    breakdown = attempts.snapshot()
+    assert breakdown == {
+        "generation:fixture_lookup:bbl:summary": 1,
+        "generation:fixture_lookup:sa20:summary": 1,
+        "generation:fixture_lookup:all:scorepanel": 1,
+    }
+    assert sum(breakdown.values()) == len(sends)
 
 
 @pytest.mark.parametrize("with_nfl_team", [False, True], ids=["empty", "nfl"])

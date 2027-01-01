@@ -26,6 +26,7 @@ from teamarr.templates.conditions import get_condition_selector
 from teamarr.templates.context import GameContext, TeamChannelContext, TemplateContext
 from teamarr.templates.context_builder import ContextBuilder
 from teamarr.templates.resolver import TemplateResolver
+from teamarr.utilities.call_metrics import Consumer, consumer_scope
 from teamarr.utilities.event_status import event_end_time, event_programme_start
 from teamarr.utilities.sports import get_sport_duration, get_sport_from_league
 from teamarr.utilities.time_blocks import create_filler_chunks, crosses_midnight
@@ -572,7 +573,8 @@ class FillerGenerator:
         last_game = context.last_game
         if not rows or not last_game or not last_game.event:
             return context
-        fresh = self._service.refresh_event_status(last_game.event)
+        with consumer_scope(Consumer.TEMPLATE_RENDERING):
+            fresh = self._service.refresh_event_status(last_game.event)
         return dc_replace(context, last_game=dc_replace(last_game, event=fresh))
 
     def _select_register_template(

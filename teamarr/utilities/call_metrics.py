@@ -49,6 +49,7 @@ class Consumer(StrEnum):
     DIRECTORY = "roster_discovery"
     STATUS = "lifecycle_status"
     PREVIEW = "template_preview"
+    TEMPLATE_RENDERING = "template_rendering"
     TEAM_STATS = "team_stats"
     RANKINGS = "rankings"
     UNKNOWN = "unknown"
