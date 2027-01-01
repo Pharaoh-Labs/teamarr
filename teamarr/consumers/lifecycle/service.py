@@ -94,7 +94,7 @@ class ChannelLifecycleService(
     Shared resolution methods (ChannelNaming, naming.py):
     - `_generate_channel_name(event, template, keyword, segment)` — used by #1 and #2
     - `_resolve_logo_url(event, template, keyword, segment)` — used by #1 and #2
-    - `_resolve_template(template_str, event, extra_vars, card_segment)` — core resolver
+    - `_resolve_template(template_str, demand, event, extra_vars, card_segment)` — core resolver
     - `_dynamic_resolver.resolve_channel_group/profiles(...)` — used by #1 and #2
 
     When adding new context (e.g., a new template variable), ensure it flows

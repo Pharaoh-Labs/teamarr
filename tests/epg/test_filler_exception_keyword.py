@@ -111,7 +111,25 @@ def test_only_active_filler_rows_trigger_team_stats():
     config.pregame_rows = config.postgame_rows
     rendered = generator.generate_with_counts(_event(), "ch", config, options)
     assert {p.title for p in rendered.programmes} == {"Ranked game"}
-    assert service.get_team_stats.call_count == 2
+    # ``is_ranked`` reads the home team's rank only: that is the one read,
+    # and it asks for the rank without the rest of the record payload.
+    service.get_team_stats.assert_called_once_with("3", "nfl", record=False, rank=True)
+
+
+def test_record_rows_read_both_teams():
+    service = MagicMock()
+    service.get_team_stats.return_value = TeamStats(record="7-1")
+    generator = EventFillerGenerator(service)
+    config = _config()
+    config.pregame_rows = [
+        {"condition": "always", "title": "{home_team_record} v {away_team_record}"}
+    ]
+    options = EventFillerOptions(epg_start=START - timedelta(hours=2), epg_end=START)
+    generator.generate_with_counts(_event(), "ch", config, options)
+    assert service.get_team_stats.call_args_list == [
+        (("3", "nfl"), {"record": True, "rank": False}),
+        (("17", "nfl"), {"record": True, "rank": False}),
+    ]
 
 
 def test_event_programme_stats_follow_template_fields():

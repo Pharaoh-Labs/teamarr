@@ -96,7 +96,7 @@ class FrozenService:
     def refresh_event_status(self, event):
         return event
 
-    def get_team_stats(self, team_id, league):
+    def get_team_stats(self, team_id, league, record=True, rank=True):
         return self._stats.get(team_id)
 
     def get_team_schedule(self, team_id, league, days_ahead=30):

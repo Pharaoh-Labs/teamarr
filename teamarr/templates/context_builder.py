@@ -17,6 +17,7 @@ from teamarr.templates.context import (
     TeamChannelContext,
     TemplateContext,
 )
+from teamarr.templates.stats_usage import CURRENT, EVERYTHING, LAST, NEXT, TemplateDemand
 from teamarr.utilities.sports import get_sport_from_league
 
 logger = logging.getLogger(__name__)
@@ -60,7 +61,7 @@ class ContextBuilder:
     def __init__(self, sports_service: SportsDataService):
         self._service = sports_service
         # Cache for team stats to avoid redundant API calls
-        self._stats_cache: dict[tuple[str, str], TeamStats | None] = {}
+        self._stats_cache: dict[tuple[str, str, bool, bool], TeamStats | None] = {}
 
     def build_for_event(
         self,
@@ -72,7 +73,7 @@ class ContextBuilder:
         last_event: Event | None = None,
         card_segment: str | None = None,
         team_league: str | None = None,
-        include_stats: bool = True,
+        demand: TemplateDemand = EVERYTHING,
     ) -> TemplateContext:
         """Build complete template context for an event.
 
@@ -91,6 +92,11 @@ class ContextBuilder:
                 team's stats and {soccer_primary_league_id} stay on it, and
                 the next/last games are described by their own leagues. None
                 (event channels) means the team is described by `league`.
+            demand: What the template being rendered can read. Statistics
+                and the days-ahead preview are fetched only where they are
+                demanded, per game (current, next, last). The default keeps
+                every optional read, for callers that render a whole template
+                or do not know (the editor preview).
 
         Returns:
             Complete TemplateContext ready for template resolution
@@ -111,10 +117,14 @@ class ContextBuilder:
         )
 
         # Fetch team stats if not provided
-        if team_stats is None and include_stats and supports_team_stats(
-            team_id, event.sport, team_league or league, event.provider
+        if (
+            team_stats is None
+            and demand.team_stats
+            and supports_team_stats(team_id, event.sport, team_league or league, event.provider)
         ):
-            team_stats = self._get_team_stats(team_id, team_league or league)
+            team_stats = self._get_team_stats(
+                team_id, team_league or league, record=demand.record, rank=demand.rank
+            )
 
         # Build game context for current event
         game_context = self._build_game_context(
@@ -122,7 +132,8 @@ class ContextBuilder:
             team_id=team_id,
             league=league,
             card_segment=card_segment,
-            include_stats=include_stats,
+            demand=demand,
+            position=CURRENT,
         )
 
         # Build contexts for next/last games if provided
@@ -132,7 +143,8 @@ class ContextBuilder:
                 event=next_event,
                 team_id=team_id,
                 league=(next_event.league or league) if team_league else league,
-                include_stats=include_stats,
+                demand=demand,
+                position=NEXT,
             )
 
         last_game = None
@@ -141,7 +153,8 @@ class ContextBuilder:
                 event=last_event,
                 team_id=team_id,
                 league=(last_event.league or league) if team_league else league,
-                include_stats=include_stats,
+                demand=demand,
+                position=LAST,
             )
 
         return TemplateContext(
@@ -160,10 +173,12 @@ class ContextBuilder:
         team_name: str,
         team_abbrev: str | None = None,
         team_short_name: str | None = None,
+        demand: TemplateDemand = EVERYTHING,
     ) -> TemplateContext:
         """Build minimal context without game info.
 
         Useful for non-game content or when event data isn't available.
+        Statistics are read only when ``demand`` asks for them.
         """
         team_config = TeamChannelContext(
             team_id=team_id,
@@ -175,10 +190,10 @@ class ContextBuilder:
         )
 
         team_stats = None
-        if supports_team_stats(
+        if demand.team_stats and supports_team_stats(
             team_id, team_config.sport, league, self._service.get_provider_name(league)
         ):
-            team_stats = self._get_team_stats(team_id, league)
+            team_stats = self._get_team_stats(team_id, league, demand.record, demand.rank)
 
         return TemplateContext(
             game_context=None,
@@ -192,13 +207,20 @@ class ContextBuilder:
         team_id: str,
         league: str,
         card_segment: str | None = None,
-        include_stats: bool = True,
+        demand: TemplateDemand = EVERYTHING,
+        position: str = CURRENT,
     ) -> GameContext:
-        """Build GameContext for a single event."""
+        """Build GameContext for a single event.
+
+        ``position`` says which game this is (current, next or last) so the
+        preview enrichment and the opponent's statistics are made only for
+        the games the template reads them for.
+        """
         # Days-ahead structured preview (tvnk.15): the service gates this to
         # future events within its lookahead, serves a per-event cache, and
         # enforces a fetch budget — a no-op for past/imminent/enriched events.
-        event = self._service.enrich_event_preview(event)
+        if demand.needs_preview(position):
+            event = self._service.enrich_event_preview(event)
 
         # A segment channel's context is anchored to its own segment's start
         # (#1148) — see segment_start_time. Every reader of this context
@@ -214,8 +236,10 @@ class ContextBuilder:
 
         # Fetch opponent stats
         opponent_stats = None
-        if include_stats and supports_team_stats(opponent.id, event.sport, league, event.provider):
-            opponent_stats = self._get_team_stats(opponent.id, league)
+        if demand.needs_opponent_stats(position) and supports_team_stats(
+            opponent.id, event.sport, league, event.provider
+        ):
+            opponent_stats = self._get_team_stats(opponent.id, league, demand.record, demand.rank)
 
         # Convert odds data to Odds dataclass
         odds = self._build_odds(event.odds_data, is_home) if event.odds_data else None
@@ -252,12 +276,21 @@ class ContextBuilder:
             opponent_moneyline=opp_ml,
         )
 
-    def _get_team_stats(self, team_id: str, league: str) -> TeamStats | None:
-        """Get team stats with caching."""
-        cache_key = (team_id, league)
+    def _get_team_stats(
+        self, team_id: str, league: str, record: bool = True, rank: bool = True
+    ) -> TeamStats | None:
+        """Get team stats with caching.
+
+        Both flags are part of the key: a record-only result carries no rank
+        and a rank-only result carries no record, so neither can answer a
+        read that asks for more.
+        """
+        cache_key = (team_id, league, record, rank)
         if cache_key not in self._stats_cache:
             try:
-                self._stats_cache[cache_key] = self._service.get_team_stats(team_id, league)
+                self._stats_cache[cache_key] = self._service.get_team_stats(
+                    team_id, league, record=record, rank=rank
+                )
             except Exception as e:
                 logger.warning("[CONTEXT] Failed to fetch stats for team %s: %s", team_id, e)
                 self._stats_cache[cache_key] = None

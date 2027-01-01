@@ -22,7 +22,6 @@ from teamarr.consumers.filler.generator import FillerGenerator
 from teamarr.consumers.generation import run_full_generation
 from teamarr.core.filler_types import FillerConfig, FillerType
 from teamarr.core.types import EventStatus
-from teamarr.database import get_db, init_db
 from teamarr.providers import base_client
 from teamarr.providers.espn import ESPNClient, ESPNProvider
 from teamarr.services.league_mappings import LeagueMappingService
@@ -32,51 +31,6 @@ from teamarr.utilities import call_metrics as metrics
 from tests.fakes import FakeCache
 
 NFL = ("football", "nfl")
-
-
-@pytest.fixture
-def transport(monkeypatch):
-    """Use the production HTTP client factory, replacing only the transport."""
-    original = httpx.Client
-    clients = []
-
-    def install(respond):
-        sends = []
-
-        def record(request):
-            sends.append(request)
-            return respond(request)
-
-        def make_client(**kwargs):
-            client = original(**kwargs, transport=httpx.MockTransport(record))
-            clients.append(client)
-            return client
-
-        monkeypatch.setattr(base_client.httpx, "Client", make_client)
-        return sends
-
-    monkeypatch.setattr(base_client, "_sleep", lambda _: None)
-    monkeypatch.setattr(
-        base_client,
-        "_espn_forbidden",
-        {host: base_client._ForbiddenCooldown(host) for host in base_client._espn_forbidden},
-    )
-    monkeypatch.setattr(base_client, "_cooldowns", {})
-    metrics.reset()
-    yield install
-    for client in clients:
-        client.close()
-    metrics.reset()
-
-
-@pytest.fixture
-def isolated_db(tmp_path, monkeypatch):
-    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "test.db"))
-    init_db()
-    monkeypatch.setattr(
-        "teamarr.services.league_mappings._league_mapping_service", LeagueMappingService(get_db)
-    )
-    return get_db
 
 
 def test_attempts_include_misses_retries_and_probes_but_not_cache_or_cooldown(
@@ -485,8 +439,18 @@ def test_recorded_generation(transport, monkeypatch, isolated_db, tmp_path, leag
         assert result.programmes_total == 0
     else:
         assert breakdown["generation:fixture_lookup:nfl:scoreboard"] >= 1
-        assert breakdown["generation:template_preview:nfl:summary"] == 1
-        assert breakdown["generation:team_stats:nfl:teams"] == 2
+        # The fixture template renders names and times only (title "Fixture
+        # game", its filler text), so no preview, statistics or ranking read
+        # serves it. Before template demand gated these reads the same run
+        # sent one template-preview summary and two team-stat reads.
+        optional = {
+            key: count
+            for key, count in breakdown.items()
+            if key.split(":")[1] in ("template_preview", "team_stats", "rankings")
+        }
+        assert optional == {}
+        # Nor was any preview budget spent.
+        assert not any("event_preview_budget" in key for key in service._cache.data)
         assert {key.split(":")[2] for key in breakdown} == set(leagues)
         assert len(ElementTree.parse(output).findall("./programme[title='Fixture game']")) == 1
         # The two fixture season misses were always invisible to the dashboard.

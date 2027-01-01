@@ -21,7 +21,7 @@ from teamarr.services.sports_data import SportsDataService
 from teamarr.templates.conditions import get_condition_selector
 from teamarr.templates.context import GameContext, Odds, TeamChannelContext, TemplateContext
 from teamarr.templates.resolver import TemplateResolver
-from teamarr.templates.stats_usage import needs_team_stats
+from teamarr.templates.stats_usage import EVERYTHING, TemplateDemand, event_filler_demand
 from teamarr.utilities.call_metrics import Consumer, consumer_scope
 from teamarr.utilities.event_status import event_end_time
 from teamarr.utilities.sports import get_sport_duration
@@ -119,7 +119,7 @@ class EventFillerGenerator:
         self._service = service
         self._resolver = TemplateResolver(art_base_url)
         # Cache for team stats to avoid redundant API calls within a generation run
-        self._stats_cache: dict[tuple[str, str], TeamStats | None] = {}
+        self._stats_cache: dict[tuple[str, str, bool, bool], TeamStats | None] = {}
 
     def generate(
         self,
@@ -169,8 +169,8 @@ class EventFillerGenerator:
             event,
             card_segment=card_segment,
             exception_keyword=exception_keyword,
-            include_stats=self._needs_team_stats(
-                config, epg_start < event_start, event_end < epg_end
+            demand=event_filler_demand(
+                config, pregame=epg_start < event_start, postgame=event_end < epg_end
             ),
         )
 
@@ -270,8 +270,8 @@ class EventFillerGenerator:
             event,
             card_segment=card_segment,
             exception_keyword=exception_keyword,
-            include_stats=self._needs_team_stats(
-                config, epg_start < event_start, event_end < epg_end
+            demand=event_filler_demand(
+                config, pregame=epg_start < event_start, postgame=event_end < epg_end
             ),
         )
 
@@ -415,32 +415,12 @@ class EventFillerGenerator:
 
         return programmes
 
-    @staticmethod
-    def _needs_team_stats(config: EventFillerConfig, pregame: bool, postgame: bool) -> bool:
-        for active, template, rows in (
-            (pregame and config.pregame_enabled, config.pregame_template, config.pregame_rows),
-            (postgame and config.postgame_enabled, config.postgame_template, config.postgame_rows),
-        ):
-            if active and needs_team_stats(
-                (
-                    template.title,
-                    template.subtitle,
-                    template.description,
-                    template.art_url,
-                    *template.description_fallbacks,
-                    *config.xmltv_categories,
-                ),
-                rows,
-            ):
-                return True
-        return False
-
     def _build_event_context(
         self,
         event: Event,
         card_segment: str | None = None,
         exception_keyword: str | None = None,
-        include_stats: bool = True,
+        demand: TemplateDemand = EVERYTHING,
     ) -> TemplateContext:
         """Build template context for event filler.
 
@@ -452,8 +432,8 @@ class EventFillerGenerator:
         do the same, or a keyword channel's pregame/postgame titles,
         descriptions and art URLs render it empty (#1136).
 
-        Fetches team stats if service available. Odds come from scoreboard
-        (event.odds_data) - no enrichment needed.
+        Statistics are fetched only where ``demand`` asks for them. Odds come
+        from scoreboard (event.odds_data) - no enrichment needed.
         """
         # Build minimal team config for context (home team perspective)
         team_config = TeamChannelContext(
@@ -465,15 +445,13 @@ class EventFillerGenerator:
             team_short_name=event.home_team.short_name,
         )
 
-        def stats_for(team_id: str) -> TeamStats | None:
-            if include_stats and supports_team_stats(
-                team_id, event.sport, event.league, event.provider
-            ):
-                return self._get_team_stats(team_id, event.league)
+        def stats_for(team_id: str, wanted: bool) -> TeamStats | None:
+            if wanted and supports_team_stats(team_id, event.sport, event.league, event.provider):
+                return self._get_team_stats(team_id, event.league, demand.record, demand.rank)
             return None
 
-        home_stats = stats_for(event.home_team.id)
-        away_stats = stats_for(event.away_team.id)
+        home_stats = stats_for(event.home_team.id, demand.team_stats)
+        away_stats = stats_for(event.away_team.id, demand.needs_opponent_stats())
 
         # Build odds from event data (home team perspective)
         odds = self._build_odds(event.odds_data, is_home=True) if event.odds_data else None
@@ -521,18 +499,24 @@ class EventFillerGenerator:
             opponent_moneyline=opp_ml,
         )
 
-    def _get_team_stats(self, team_id: str, league: str) -> TeamStats | None:
+    def _get_team_stats(
+        self, team_id: str, league: str, record: bool = True, rank: bool = True
+    ) -> TeamStats | None:
         """Get team stats with caching.
 
         Returns None if no service is available or stats can't be fetched.
+        Both flags are part of the key so a partial result never answers a
+        read that asks for more.
         """
         if not self._service:
             return None
 
-        cache_key = (team_id, league)
+        cache_key = (team_id, league, record, rank)
         if cache_key not in self._stats_cache:
             try:
-                self._stats_cache[cache_key] = self._service.get_team_stats(team_id, league)
+                self._stats_cache[cache_key] = self._service.get_team_stats(
+                    team_id, league, record=record, rank=rank
+                )
             except Exception as e:
                 logger.warning("[STATS] Failed to fetch stats for team %s: %s", team_id, e)
                 self._stats_cache[cache_key] = None

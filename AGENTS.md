@@ -48,6 +48,11 @@ bd dolt push          # Push beads data to remote
 Candidate token indexing (`TEAMARR_TOKEN_INDEX`) and negative match caching (`TEAMARR_NEGATIVE_CACHE`) are enabled when unset. Preserve explicit opt-outs (`=0`, also false/no/off/empty) and the existing case-insensitive truthy parsing. Default-enabled failure caching must retain its measured allowlist, exact failure reasons, generation touch, and alias/team-data invalidation; keep scoped schedule-taught invalidation (#1153). On/off parity tests must set `=0` explicitly for the disabled path, rather than unsetting the variable.
 
 
+## Template Demand
+
+Team statistics, the league rank poll and the days-ahead preview (`enrich_event_preview`) are optional reads, gated by `teamarr/templates/stats_usage.py` from the effective template (#1349). Every rendering path that builds a context — team EPG, team filler, event EPG, event filler, lifecycle channel naming — passes the `TemplateDemand` it computed from the template it will render; never add an unconditional `get_team_stats` or `enrich_event_preview` to a rendering path, and never infer demand from `source.template_id` (the live install had it unset on every source while subscription rules chose the templates). Compute demand from the effective template object: format fields, conditional rows, enabled filler registers and fallbacks, art, channel naming and XMLTV categories, per suffix position. Rank demand is separate from record demand (`get_team_stats(record=, rank=)`); a record-only cache entry carries `RANK_UNCHECKED` so a later rank-dependent read still consults the poll. Facts already on an event or in a valid cache are always used. The template editor preview (`templates/preview.py`) keeps fetching everything. Registry sweeps in `tests/templates/test_template_demand.py` fail when a variable or condition reads statistics or preview fields without being classified in `stats_usage.py` — classify it there in the same change.
+
+
 ## Non-Interactive Shell Commands
 
 **ALWAYS use non-interactive flags** with file operations to avoid hanging on confirmation prompts.
