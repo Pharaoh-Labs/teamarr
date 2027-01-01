@@ -53,6 +53,7 @@ from teamarr.dispatcharr import (
 from teamarr.services import create_channel_service, create_default_service
 from teamarr.services.stream_ordering import GameContext, ManagedTeamContext, StreamOrderingService
 from teamarr.services.team_channel_status import find_next_live_window
+from teamarr.utilities.call_metrics import Consumer, consumer_scope, explicit_attempts
 from teamarr.utilities.tz import parse_db_timestamp
 
 logger = logging.getLogger(__name__)
@@ -541,6 +542,7 @@ def get_managed_channel(channel_id: int):
 
 
 @router.get("/managed/{channel_id}/streams", response_model=ChannelStreamsResponse)
+@explicit_attempts
 def get_managed_channel_streams(channel_id: int):
     """Get active streams for a managed channel with cached stats.
 
@@ -589,9 +591,10 @@ def get_managed_channel_streams(channel_id: int):
                 }
                 try:
                     sports_service = create_default_service()
-                    event = sports_service.get_event(
-                        attached["event_id"], team_channel["primary_league"]
-                    )
+                    with consumer_scope(Consumer.STATUS):
+                        event = sports_service.get_event(
+                            attached["event_id"], team_channel["primary_league"]
+                        )
                     if event:
                         from teamarr.consumers.team_processor import TeamProcessor
 

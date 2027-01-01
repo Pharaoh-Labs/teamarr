@@ -107,16 +107,29 @@ class CacheRefresher:
     def refresh(
         self,
         progress_callback: Callable[[str, int], None] | None = None,
+        *,
+        automatic: bool = False,
     ) -> dict:
         """Refresh entire cache from all registered providers.
 
         The refresh's provider calls are not a generation run's: the run-scoped
         counter ignores this thread and the worker pools below (#1145).
         """
-        with call_metrics.background_refresh() as counts, watch_espn_denials() as denied:
+        trigger = (
+            call_metrics.Trigger.AUTOMATIC_REFRESH if automatic else call_metrics.Trigger.EXPLICIT
+        )
+        with (
+            call_metrics.attempt_scope(trigger) as attempts,
+            call_metrics.background_refresh() as counts,
+            watch_espn_denials() as denied,
+        ):
             result = self._refresh(denied, progress_callback)
             result["provider_calls"] = dict(counts)
+            breakdown = attempts.snapshot()
+            result["espn_http_attempts"] = breakdown
+            result["espn_http_attempts_total"] = sum(breakdown.values())
             logger.info("[CACHE_REFRESH] Provider HTTP outcomes: %s", dict(counts))
+            logger.info("[CACHE_REFRESH] ESPN HTTP attempts: %s", breakdown)
             return result
 
     def _refresh(
@@ -310,6 +323,7 @@ class CacheRefresher:
             return today.year + 1
         return today.year
 
+    @call_metrics.explicit_attempts
     def refresh_conferences(self, only_league: str | None = None) -> int:
         """Fetch and cache NCAA conference trees from the ESPN core API (#91).
 
@@ -434,6 +448,7 @@ class CacheRefresher:
             raise ValueError("Incomplete conference divisions")
         return groups
 
+    @call_metrics.explicit_attempts
     def refresh_race_feeds(self, only_league: str | None = None) -> dict[str, dict]:
         """Refresh the driver/variant race-feed rows from provider rosters (#245).
 
@@ -484,7 +499,7 @@ class CacheRefresher:
         """
         if self.needs_refresh(max_age_days):
             logger.info("[CACHE_REFRESH] Cache is stale or empty, refreshing...")
-            result = self.refresh()
+            result = self.refresh(automatic=True)
             return result["success"]
 
         return False
@@ -528,6 +543,7 @@ class CacheRefresher:
                 pass
         return True
 
+    @call_metrics.explicit_attempts
     def refresh_league(self, league_code: str) -> dict:
         """Scoped team-cache refresh for a single league.
 

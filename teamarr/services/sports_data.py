@@ -50,6 +50,7 @@ from teamarr.utilities.cache import (
     get_events_cache_ttl,
     make_cache_key,
 )
+from teamarr.utilities.call_metrics import Consumer, consumer_scope
 from teamarr.utilities.event_dates import (
     event_intersects,
     provider_day_buckets,
@@ -897,7 +898,8 @@ class SportsDataService:
         if not event:
             return event
 
-        fresh_event = self.get_event(event.id, event.league, revalidate_for=event)
+        with consumer_scope(Consumer.STATUS, fallback=True):
+            fresh_event = self.get_event(event.id, event.league, revalidate_for=event)
         if not fresh_event:
             logger.debug("[SPORTS_DATA] Could not refresh event %s, using cached status", event.id)
             return event
@@ -1023,7 +1025,8 @@ class SportsDataService:
             return event
         self._cache.set(budget_key, spent + 1, self.PREVIEW_BUDGET_WINDOW)
 
-        fresh = self.get_event(event.id, event.league)
+        with consumer_scope(Consumer.PREVIEW):
+            fresh = self.get_event(event.id, event.league)
         fields = {
             field_name: getattr(fresh, field_name, None) if fresh else None
             for field_name in self._PREVIEW_FIELDS

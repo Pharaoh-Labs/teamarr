@@ -19,6 +19,7 @@ from teamarr.templates.sample_data import (
     get_all_sample_data,
     get_all_sample_data_for_league,
 )
+from teamarr.utilities.call_metrics import Consumer, consumer_scope, explicit_attempts
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +42,8 @@ def lookup_league_fields(league_code: str) -> tuple[str | None, str | None]:
     return None, None
 
 
+@explicit_attempts
+@consumer_scope(Consumer.PREVIEW)
 def build_live_context(league: str) -> TemplateContext | None:
     """Build a real TemplateContext from the best live event for a league.
 

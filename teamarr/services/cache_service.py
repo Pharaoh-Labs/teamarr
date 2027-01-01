@@ -63,6 +63,8 @@ class RefreshResult:
     teams_added: int = 0
     duration_seconds: float = 0.0
     errors: list[str] = field(default_factory=list)
+    espn_http_attempts: dict[str, int] = field(default_factory=dict)
+    espn_http_attempts_total: int = 0
 
 
 class CacheService:
@@ -100,6 +102,8 @@ class CacheService:
     def refresh(
         self,
         progress_callback: Callable[[str, int], None] | None = None,
+        *,
+        automatic: bool = False,
     ) -> RefreshResult:
         """Refresh cache from all providers.
 
@@ -112,7 +116,7 @@ class CacheService:
         from teamarr.consumers.cache import CacheRefresher
 
         refresher = CacheRefresher(self._db_factory) if self._db_factory else CacheRefresher()
-        result = refresher.refresh(progress_callback)
+        result = refresher.refresh(progress_callback, automatic=automatic)
 
         return RefreshResult(
             success=not result.get("errors") and not result.get("error"),
@@ -120,6 +124,8 @@ class CacheService:
             teams_added=result.get("teams_count", 0),
             duration_seconds=result.get("duration_seconds", 0.0),
             errors=result.get("errors", []) or ([result["error"]] if result.get("error") else []),
+            espn_http_attempts=result.get("espn_http_attempts", {}),
+            espn_http_attempts_total=result.get("espn_http_attempts_total", 0),
         )
 
     def refresh_if_needed(self, max_age_days: int = 7) -> bool:

@@ -16,6 +16,7 @@ from dataclasses import dataclass
 
 from teamarr.providers.base_client import BaseHTTPClient
 from teamarr.utilities.cache import TTLCache
+from teamarr.utilities.call_metrics import Consumer, consumer_scope
 
 logger = logging.getLogger(__name__)
 
@@ -308,6 +309,7 @@ class ESPNClient(BaseHTTPClient):
         merged["events"] = events
         return PartialScoreboard(merged) if len(responses) < len(groups) else merged
 
+    @consumer_scope(Consumer.DIRECTORY)
     def get_league_info(
         self,
         league: str,

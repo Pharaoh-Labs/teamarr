@@ -52,6 +52,7 @@ from teamarr.database.stats import (
 )
 from teamarr.dispatcharr import get_dispatcharr_connection
 from teamarr.services import SportsDataService
+from teamarr.utilities.call_metrics import explicit_attempts
 
 logger = logging.getLogger(__name__)
 
@@ -734,6 +735,7 @@ def get_failed_matches(
 
 
 @router.post("/epg/streams/correct", response_model=MatchCorrectionResponse)
+@explicit_attempts
 def correct_stream_match(
     request: MatchCorrectionRequest,
     service: SportsDataService = Depends(get_sports_service),
@@ -842,6 +844,7 @@ def remove_stream_correction(
 
 
 @router.get("/epg/events/search")
+@explicit_attempts
 def search_events(
     league: str | None = Query(None, description="Filter by league code"),
     team: str | None = Query(None, description="Search by team name"),

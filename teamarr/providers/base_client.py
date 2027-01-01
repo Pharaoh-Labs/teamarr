@@ -304,6 +304,12 @@ _espn_forbidden = {
 }
 
 
+def _count_espn_send(request: httpx.Request) -> None:
+    # HTTPX calls request hooks immediately before transport dispatch, after
+    # admission and request construction. Each retry/probe runs the hook again.
+    call_metrics.record_espn_attempt(request.url.path)
+
+
 class BaseHTTPClient:
     """Thread-safe pooled HTTP client with retry, backoff, and 429 handling."""
 
@@ -349,6 +355,9 @@ class BaseHTTPClient:
                         ),
                         headers=self._headers,
                         proxy=_request_policy.proxy_for(self.PROVIDER),
+                        event_hooks={"request": [_count_espn_send]}
+                        if self.PROVIDER == "espn"
+                        else None,
                     )
         return self._client
 

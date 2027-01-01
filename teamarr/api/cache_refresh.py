@@ -45,7 +45,7 @@ def start_cache_refresh(db_factory: Callable[[], Any], *, if_needed: bool = Fals
                     total=total,
                 )
 
-            result = service.refresh(progress_callback=report)
+            result = service.refresh(progress_callback=report, automatic=if_needed)
             if not result.success:
                 fail_refresh("; ".join(result.errors) if result.errors else "Unknown error")
                 return
@@ -61,6 +61,8 @@ def start_cache_refresh(db_factory: Callable[[], Any], *, if_needed: bool = Fals
                     "leagues_count": result.leagues_added,
                     "teams_count": result.teams_added,
                     "duration_seconds": result.duration_seconds,
+                    "espn_http_attempts": result.espn_http_attempts,
+                    "espn_http_attempts_total": result.espn_http_attempts_total,
                 }
             )
         except Exception as exc:
