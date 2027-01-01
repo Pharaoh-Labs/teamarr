@@ -2236,7 +2236,7 @@ def classify_stream(
         stream_id: The stream's Dispatcharr id, written on the log line only.
             Guide text and fallback re-reads pass none.
         day_first_dates: The stream's source writes its slash dates day/month
-            (#1429, learned per batch by `slash_dates_are_day_first`).
+            (#1429, the source's own setting).
 
     Returns:
         ClassifiedStream with category and extracted info

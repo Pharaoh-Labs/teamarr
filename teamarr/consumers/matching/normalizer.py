@@ -606,7 +606,10 @@ def _is_slash_date(pattern: str, match: re.Match) -> bool:
     The same two patterns also take "2-1", which is a score far more often
     than a date, and no provider was seen writing a day-first date with dashes.
     """
-    return pattern in (_NUMERIC_DATE_WITH_YEAR, _NUMERIC_DATE_NO_YEAR) and "-" not in match.group(0)
+    if pattern not in (_NUMERIC_DATE_WITH_YEAR, _NUMERIC_DATE_NO_YEAR) or "-" in match.group(0):
+        return False
+    # "24/7" is a round-the-clock channel, not 24 July.
+    return (match.group(1), match.group(2)) != ("24", "7")
 
 
 def _parse_date_match(

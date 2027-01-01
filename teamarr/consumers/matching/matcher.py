@@ -2243,8 +2243,8 @@ class StreamMatcher:
     ) -> "tuple[MatchOutcome, ClassifiedStream] | None":
         """Racing fallback for mixed groups (#349): re-classify as racing and retry.
 
-        `guide_text` marks a programme title: the slash-date order learned
-        from the source's stream names (#1429) says nothing about a guide.
+        `guide_text` marks a programme title: the source's day/month setting
+        (#1429) is about its stream names and says nothing about a guide.
 
         In a group where team-sport leagues dominate, the dominant
         league_event_type is "team_vs_team", so a racing stream like

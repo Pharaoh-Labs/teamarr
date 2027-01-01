@@ -1680,6 +1680,13 @@ def update_group_by_id(group_id: int, request: GroupUpdate):
 
         _apply_automate(conn, group, request.managed, name_match, team_streams)
 
+        # The cached verdicts were reached under the other date reading (#1429).
+        if (
+            request.slash_dates_day_first is not None
+            and request.slash_dates_day_first != group.slash_dates_day_first
+        ):
+            StreamMatchCache(get_db).clear_group_verdicts(group_id, conn)
+
         # Clean up XMLTV content when group is disabled
         if request.enabled is False:
             delete_group_xmltv(conn, group_id)

@@ -75,6 +75,10 @@ class TestReadingTheDate:
         ):
             assert _month_day(name, day_first=True) == expected, name
 
+    def test_24_7_is_never_a_date(self):
+        assert _month_day("24/7 NBA Replays: Lakers vs Celtics", day_first=True) is None
+        assert _month_day("24/7 NBA Replays: Lakers vs Celtics", day_first=False) is None
+
     def test_the_masked_text_is_the_same_either_way(self):
         off = extract_and_mask_datetime(KAYO)
         on = extract_and_mask_datetime(KAYO, day_first=True)
@@ -191,6 +195,38 @@ class TestTheSetting:
             == 200
         )
         assert _get(gid)["slash_dates_day_first"] is False
+
+    def test_changing_it_drops_the_sources_cached_verdicts_but_not_the_users_picks(
+        self, isolated_db
+    ):
+        from teamarr.database import get_db
+
+        gid = _make_group("Kayo")
+        other = _make_group("ESPN+")
+        rows = [
+            (gid, 1, "a", "__FAILED__", 0),
+            (gid, 2, "b", "401", 0),
+            (gid, 3, "c", "402", 1),
+            (other, 4, "d", "403", 0),
+        ]
+        with get_db() as conn:
+            for group_id, stream_id, name, event_id, corrected in rows:
+                conn.execute(
+                    "INSERT INTO stream_match_cache (fingerprint, group_id, stream_id,"
+                    " stream_name, event_id, league, cached_event_data, last_seen_generation,"
+                    " user_corrected) VALUES (?, ?, ?, ?, ?, 'eng.1', '{}', 1, ?)",
+                    (f"fp{stream_id}", group_id, stream_id, name, event_id, corrected),
+                )
+
+        def cached() -> set[int]:
+            with get_db() as conn:
+                return {r[0] for r in conn.execute("SELECT stream_id FROM stream_match_cache")}
+
+        # An edit that leaves the setting as it is clears nothing.
+        client.put(f"/api/v1/groups/{gid}", json={"slash_dates_day_first": False})
+        assert cached() == {1, 2, 3, 4}
+        client.put(f"/api/v1/groups/{gid}", json={"slash_dates_day_first": True})
+        assert cached() == {3, 4}
 
     def test_an_existing_database_gains_the_column_off(self, tmp_path, monkeypatch):
         path = tmp_path / "old.db"

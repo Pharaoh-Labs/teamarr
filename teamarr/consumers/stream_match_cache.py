@@ -697,6 +697,31 @@ class StreamMatchCache:
             logger.warning("[STREAM_CACHE_ERROR] Clear failed entries: %s", e)
             return 0
 
+    def clear_group_verdicts(self, group_id: int, conn: sqlite3.Connection) -> int:
+        """Drop one source's cached matches and failures, keeping the user's picks.
+
+        For a change to how the source's stream names are READ (#1429, the
+        day/month switch): every cached verdict was reached under the other
+        reading, and a cached "no event found" or a match to an event on
+        today's slate would replay it for the rest of the day. The delete
+        rides the caller's transaction, for the reason `clear_failed` gives.
+        """
+        try:
+            cursor = conn.execute(
+                "DELETE FROM stream_match_cache WHERE group_id = ? AND user_corrected = 0",
+                (group_id,),
+            )
+        except sqlite3.Error as e:
+            logger.warning("[STREAM_CACHE_ERROR] Clear group verdicts failed: %s", e)
+            return 0
+        if cursor.rowcount:
+            logger.info(
+                "[STREAM_CACHE] Cleared %d cached verdict(s) for source %d after a setting change",
+                cursor.rowcount,
+                group_id,
+            )
+        return cursor.rowcount
+
     def _clear_failed_on(self, conn: sqlite3.Connection, *, commit: bool) -> int:
         cursor = conn.execute(
             """
