@@ -16,6 +16,7 @@ from dataclasses import dataclass
 
 from teamarr.providers.base_client import BaseHTTPClient
 from teamarr.utilities.cache import TTLCache
+from teamarr.utilities.call_metrics import Consumer, consumer_scope, league_scope
 
 logger = logging.getLogger(__name__)
 
@@ -308,6 +309,7 @@ class ESPNClient(BaseHTTPClient):
         merged["events"] = events
         return PartialScoreboard(merged) if len(responses) < len(groups) else merged
 
+    @consumer_scope(Consumer.DIRECTORY)
     def get_league_info(
         self,
         league: str,
@@ -434,6 +436,11 @@ class ESPNClient(BaseHTTPClient):
         """
         sport, espn_league = self.get_sport_league(league, sport_league)
         url = f"{self._base_url}/{sport}/{espn_league}/summary"
+        # Cricket franchise routes use numeric series IDs; the caller already
+        # knows the canonical league. Scope only this summary, not the shared panel.
+        if sport == "cricket" and espn_league.isdigit():
+            with league_scope(league):
+                return self._request(url, {"event": event_id})
         return self._request(url, {"event": event_id})
 
     def get_cricket_panel(self, date_str: str) -> dict | None:

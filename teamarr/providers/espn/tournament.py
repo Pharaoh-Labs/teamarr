@@ -20,6 +20,7 @@ from teamarr.core import (
     Venue,
 )
 from teamarr.database.race_feeds import RosterEntry
+from teamarr.utilities.call_metrics import Consumer, consumer_scope
 
 if TYPE_CHECKING:
     from teamarr.providers.espn.client import ESPNClient
@@ -320,6 +321,7 @@ class TournamentParserMixin:
     # have no stable grid to speak of.
     ROSTER_LEAGUES: frozenset[str] = frozenset({"f1"})
 
+    @consumer_scope(Consumer.DIRECTORY)
     def get_race_roster(self, league: str) -> list[RosterEntry]:
         """The current driver grid for a roster league, from the last completed race.
 

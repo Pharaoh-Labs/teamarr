@@ -44,6 +44,7 @@ from teamarr.providers.espn.editorial_canary import EditorialDriftCanary
 from teamarr.providers.espn.mma import MMAParserMixin
 from teamarr.providers.espn.tennis import TennisParserMixin
 from teamarr.providers.espn.tournament import TournamentParserMixin
+from teamarr.utilities.call_metrics import Consumer, consumer_scope
 from teamarr.utilities.event_status import is_event_final, unannounced_day_start
 
 logger = logging.getLogger(__name__)
@@ -1508,6 +1509,7 @@ class ESPNProvider(
             logger.debug("[ESPN] Failed to parse odds: %s", e)
             return None
 
+    @consumer_scope(Consumer.DIRECTORY)
     def get_league_teams(self, league: str) -> list[Team]:
         """Fetch all teams for a league.
 
@@ -1615,7 +1617,8 @@ class ESPNProvider(
         ):
             return None
 
-        data = self._client.get_team(league, team_id, sport_league)
+        with consumer_scope(Consumer.TEAM_STATS):
+            data = self._client.get_team(league, team_id, sport_league)
         if not data or "team" not in data:
             return None
 

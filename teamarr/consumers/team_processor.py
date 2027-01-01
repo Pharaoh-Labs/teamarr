@@ -29,6 +29,7 @@ from teamarr.services.team_channel_templates import (
 from teamarr.utilities.art_url import (
     read_art_base_url,
 )
+from teamarr.utilities.call_metrics import carry_attempt_context
 from teamarr.utilities.tz import now_utc
 from teamarr.utilities.xmltv import programmes_to_xmltv
 
@@ -281,10 +282,9 @@ class TeamProcessor:
                     with in_progress_lock:
                         in_progress.discard(team.team_name)
 
+            carried = carry_attempt_context(process_with_tracking)
             with ThreadPoolExecutor(max_workers=num_workers) as executor:
-                future_to_team = {
-                    executor.submit(process_with_tracking, team): team for team in parallel_teams
-                }
+                future_to_team = {executor.submit(carried, team): team for team in parallel_teams}
 
                 for future in as_completed(future_to_team):
                     team = future_to_team[future]

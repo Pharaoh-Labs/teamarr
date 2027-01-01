@@ -52,6 +52,7 @@ from teamarr.services.team_channel_templates import (
     resolve_team_channel_logo,
     resolve_team_channel_name,
 )
+from teamarr.utilities.call_metrics import Consumer, consumer_scope
 from teamarr.utilities.tz import now_user, now_utc, parse_db_timestamp, to_db_utc, to_utc
 
 logger = logging.getLogger(__name__)
@@ -465,9 +466,10 @@ class TeamChannelManager:
         complete = True
         for league in sorted(leagues):
             try:
-                schedule = self._sports_service.get_team_schedule(
-                    str(provider_team_id), league, days
-                )
+                with consumer_scope(Consumer.STATUS):
+                    schedule = self._sports_service.get_team_schedule(
+                        str(provider_team_id), league, days
+                    )
                 if isinstance(schedule, IncompleteEvents) and not self._covers_removal(
                     schedule, timing
                 ):

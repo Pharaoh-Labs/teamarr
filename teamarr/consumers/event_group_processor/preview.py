@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from teamarr.database.groups import get_group
 from teamarr.database.settings import get_dispatcharr_settings
+from teamarr.utilities.call_metrics import explicit_attempts
 from teamarr.utilities.sorting import natural_sort_key
 
 from .persistence import failure_reason_code
@@ -31,6 +32,7 @@ class PreviewBuilder:
         _match_streams: Any
         _epg_cache_scope: Any
 
+    @explicit_attempts
     def preview_group(
         self,
         group_id: int,

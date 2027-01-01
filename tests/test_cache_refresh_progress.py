@@ -58,11 +58,18 @@ def test_background_refresh_updates_shared_status_and_reloads_mappings(monkeypat
     allow_completion = Event()
 
     class Service:
-        def refresh(self, progress_callback):
+        def refresh(self, progress_callback, *, automatic):
+            assert not automatic
             progress_callback("Fetching espn: 2/4 leagues", 50)
             refresh_started.set()
             assert allow_completion.wait(timeout=1)
-            return RefreshResult(leagues_added=4, teams_added=12, duration_seconds=0.1)
+            return RefreshResult(
+                leagues_added=4,
+                teams_added=12,
+                duration_seconds=0.1,
+                espn_http_attempts={"explicit_setup_refresh_preview:roster_discovery:nfl:teams": 1},
+                espn_http_attempts_total=1,
+            )
 
     class MappingService:
         def reload(self):
@@ -91,6 +98,8 @@ def test_background_refresh_updates_shared_status_and_reloads_mappings(monkeypat
         "leagues_count": 4,
         "teams_count": 12,
         "duration_seconds": 0.1,
+        "espn_http_attempts": {"explicit_setup_refresh_preview:roster_discovery:nfl:teams": 1},
+        "espn_http_attempts_total": 1,
     }
     assert reloaded
 

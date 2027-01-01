@@ -135,6 +135,9 @@ def run_full_generation(
         current_generation = increment_generation_counter(db_factory)
         logger.info("[GENERATION] Starting with cache generation %d", current_generation)
         call_metrics.reset()
+        attempts = log_fields.enter_context(
+            call_metrics.attempt_scope(call_metrics.Trigger.GENERATION)
+        )
         shared_service = create_default_service()
         with db_factory() as conn:
             settings = GenerationSettingsSnapshot(
@@ -159,6 +162,10 @@ def run_full_generation(
                 context, _FULL_GENERATION_STAGES
             )
         finally:
+            breakdown = attempts.snapshot()
+            stats_run.extra_metrics["espn_http_attempts"] = breakdown
+            stats_run.extra_metrics["espn_http_attempts_total"] = sum(breakdown.values())
+            logger.info("[GENERATION] ESPN HTTP attempts: %s", breakdown)
             # Preserve completed phases even when a later phase fails or is canceled.
             if result.phase_timings:
                 stats_run.extra_metrics["phase_timings"] = dict(result.phase_timings)

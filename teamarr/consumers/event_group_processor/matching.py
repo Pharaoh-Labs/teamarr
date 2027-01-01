@@ -30,6 +30,7 @@ from teamarr.consumers.matching.epg_xtream import XtreamParseCache
 from teamarr.consumers.stream_match_cache import StreamMatchCache
 from teamarr.database.groups import EventEPGGroup
 from teamarr.database.settings import get_feed_separation_settings
+from teamarr.utilities.call_metrics import carry_attempt_context
 from teamarr.utilities.logging import carry_log_context
 from teamarr.utilities.source_timing import carry_source_timing
 from teamarr.utilities.sports import template_duration_override
@@ -1196,8 +1197,8 @@ class StreamMatching:
         refreshed_by_key = {}
         if unique_events:
             workers = min(10, len(unique_events))
-            refresh_event = carry_log_context(
-                carry_source_timing(self._service.refresh_event_status)
+            refresh_event = carry_attempt_context(
+                carry_log_context(carry_source_timing(self._service.refresh_event_status))
             )
             with ThreadPoolExecutor(max_workers=workers) as executor:
                 for key, refreshed in zip(

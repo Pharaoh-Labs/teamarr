@@ -19,6 +19,7 @@ from teamarr.services import SportsDataService
 from teamarr.templates.conditions import get_condition_selector
 from teamarr.templates.context_builder import ContextBuilder
 from teamarr.templates.resolver import TemplateResolver
+from teamarr.utilities.call_metrics import carry_attempt_context
 from teamarr.utilities.event_status import (
     event_end_time,
     event_programme_start,
@@ -260,7 +261,8 @@ class TeamEPGGenerator:
             seen_event_ids.update(e.id for e in events)
         else:
             with ThreadPoolExecutor(max_workers=len(leagues_to_fetch)) as executor:
-                futures = {executor.submit(fetch_league, lg): lg for lg in leagues_to_fetch}
+                carried = carry_attempt_context(fetch_league)
+                futures = {executor.submit(carried, lg): lg for lg in leagues_to_fetch}
                 for future in as_completed(futures):
                     events = future.result()
                     # Dedupe by event ID across leagues

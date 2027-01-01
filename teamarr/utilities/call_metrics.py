@@ -1,4 +1,4 @@
-"""Run-scoped provider HTTP call counter.
+"""Provider HTTP outcomes and scoped ESPN transport-attempt diagnostics.
 
 Counts provider API calls per generation run, keyed by ``provider:endpoint``,
 so a call-volume regression — the bug class that hid the #254 164x event
@@ -11,22 +11,194 @@ failures (a 4xx, retries exhausted on a 5xx/429, a connection error). The
 dashboard shows the success total, turns yellow on any rate limit and red on
 any failure — the count alone said nothing about whether calls were lost.
 
-Thread-safety: within a run, matching fans out across threads, so increments
-take a lock. Generation runs are serialized (the ``BEGIN IMMEDIATE`` lock in
-``run_full_generation`` rejects overlapping ``full_epg`` runs), so a single
-process-global counter that is :func:`reset` at run start is sufficient —
-there is never more than one active run mutating it.
+Legacy outcomes are process-global and reset at generation start; directory
+refresh outcomes are excluded. ESPN attempts instead use an operation-local
+collector explicitly passed to workers. Cached or coalesced results do not
+add attempts for the callers that reuse them.
 """
 
 from __future__ import annotations
 
+import logging
+import re
 import threading
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass, field
+from enum import StrEnum
+from functools import wraps
+from typing import ParamSpec, TypeVar
 
+logger = logging.getLogger(__name__)
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
 _lock = threading.Lock()
+
+
+class Trigger(StrEnum):
+    GENERATION = "generation"
+    AUTOMATIC_REFRESH = "automatic_directory_refresh"
+    EXPLICIT = "explicit_setup_refresh_preview"
+    UNATTRIBUTED = "unattributed"
+
+
+class Consumer(StrEnum):
+    FIXTURE = "fixture_lookup"
+    DIRECTORY = "roster_discovery"
+    STATUS = "lifecycle_status"
+    PREVIEW = "template_preview"
+    TEMPLATE_RENDERING = "template_rendering"
+    TEAM_STATS = "team_stats"
+    RANKINGS = "rankings"
+    UNKNOWN = "unknown"
+
+
+@dataclass
+class Attempts:
+    trigger: Trigger
+    counts: Counter[str] = field(default_factory=Counter)
+    leagues: set[str] = field(default_factory=set)
+
+    def snapshot(self) -> dict[str, int]:
+        with _lock:
+            return dict(sorted(self.counts.items()))
+
+
+_unattributed = Attempts(Trigger.UNATTRIBUTED)
+_attempts: ContextVar[Attempts] = ContextVar("espn_attempts", default=_unattributed)
+_consumer: ContextVar[Consumer | None] = ContextVar("espn_consumer", default=None)
+_league: ContextVar[str | None] = ContextVar("espn_league", default=None)
+
+
+@contextmanager
+def attempt_scope(trigger: Trigger) -> Iterator[Attempts]:
+    """Collect only this operation's sends, including explicitly carried workers."""
+    counts = Attempts(trigger)
+    token = _attempts.set(counts)
+    consumer_token = _consumer.set(None)
+    league_token = _league.set(None)
+    try:
+        yield counts
+    finally:
+        _league.reset(league_token)
+        _consumer.reset(consumer_token)
+        _attempts.reset(token)
+
+
+@contextmanager
+def consumer_scope(consumer: Consumer, *, fallback: bool = False) -> Iterator[None]:
+    """Label the work that initiated a send, regardless of who reuses its result."""
+    if fallback and _consumer.get() is not None:
+        yield
+        return
+    token = _consumer.set(consumer)
+    try:
+        yield
+    finally:
+        _consumer.reset(token)
+
+
+@contextmanager
+def league_scope(league: str) -> Iterator[None]:
+    """Supply the canonical league when the endpoint uses an opaque series ID."""
+    token = _league.set(league)
+    try:
+        yield
+    finally:
+        _league.reset(token)
+
+
+def carry_attempt_context(fn: Callable[_P, _R]) -> Callable[_P, _R]:
+    """Capture attribution on the submitting thread; safe for concurrent calls."""
+    counts, consumer, league = _attempts.get(), _consumer.get(), _league.get()
+
+    @wraps(fn)
+    def run(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+        token = _attempts.set(counts)
+        consumer_token = _consumer.set(consumer)
+        league_token = _league.set(league)
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            _league.reset(league_token)
+            _consumer.reset(consumer_token)
+            _attempts.reset(token)
+
+    return run
+
+
+def explicit_attempts(fn: Callable[_P, _R]) -> Callable[_P, _R]:
+    """Log ESPN diagnostics for a synchronous setup or preview action."""
+
+    @wraps(fn)
+    def run(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+        if _attempts.get().trigger is not Trigger.UNATTRIBUTED:
+            return fn(*args, **kwargs)
+        with attempt_scope(Trigger.EXPLICIT) as attempts:
+            try:
+                return fn(*args, **kwargs)
+            finally:
+                if snapshot := attempts.snapshot():
+                    logger.info("[ESPN] HTTP attempts: %s", snapshot)
+
+    return run
+
+
+_SITE_ENDPOINTS = {
+    "scoreboard": Consumer.FIXTURE,
+    "scorepanel": Consumer.FIXTURE,
+    "summary": Consumer.FIXTURE,
+    "schedule": Consumer.FIXTURE,
+    "teams": Consumer.DIRECTORY,
+    "rankings": Consumer.RANKINGS,
+}
+_GROUP_COLLECTIONS = {"children", "teams"}
+_LEAGUE_SLUG = re.compile(r"[a-z][a-z0-9._-]{0,63}")
+
+
+def record_espn_attempt(path: str) -> None:
+    """Count a dispatched ESPN request using known path shapes, never IDs or query data."""
+    _, _, tail = path.partition("/sports/")
+    parts = tail.strip("/").lower().split("/")
+    league, endpoint, default = "unknown", "other", Consumer.UNKNOWN
+    if len(parts) >= 2 and parts[1] == "leagues":
+        default = Consumer.DIRECTORY
+        if len(parts) <= 3:
+            league, endpoint = "all", "leagues"
+        else:
+            league = parts[2]
+            if len(parts) >= 8 and parts[7] == "groups":
+                endpoint = "groups"
+                if len(parts) > 9 and parts[9] in _GROUP_COLLECTIONS:
+                    endpoint = parts[9]
+    elif len(parts) == 2 and parts == ["cricket", "scorepanel"]:
+        league, endpoint, default = "all", "scorepanel", Consumer.FIXTURE
+    elif len(parts) >= 3 and parts[2] in _SITE_ENDPOINTS:
+        league, endpoint = parts[1:3]
+        if endpoint == "teams" and len(parts) == 5 and parts[4] == "schedule":
+            endpoint = "schedule"
+        default = _SITE_ENDPOINTS[endpoint]
+
+    consumer = default if endpoint == "rankings" else _consumer.get() or default
+    league = (_league.get() or league).lower().strip()
+    if not _LEAGUE_SLUG.fullmatch(league):
+        league = "unknown"
+    attempts = _attempts.get()
+    with _lock:
+        # Bound the number of distinct league labels even for dynamic directories.
+        if league not in attempts.leagues:
+            if len(attempts.leagues) < 512:
+                attempts.leagues.add(league)
+            else:
+                league = "other"
+        key = f"{attempts.trigger}:{consumer}:{league}:{endpoint}"
+        attempts.counts[key] += 1
+    if attempts is _unattributed:
+        logger.debug("[ESPN] HTTP attempt outside a diagnostic scope: %s", key)
+
+
 # Threads whose calls are not the run's (#1145): the team/league cache
 # refresh runs in the background, and when it overlaps a generation its
 # calls were attributed to the run (1,110 against a normal 480 on a run

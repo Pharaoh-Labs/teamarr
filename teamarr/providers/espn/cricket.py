@@ -5,6 +5,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING
 
 from teamarr.core.types import Event, IncompleteEvents, Team
+from teamarr.utilities.call_metrics import league_scope
 from teamarr.utilities.event_status import is_event_final
 
 if TYPE_CHECKING:
@@ -47,7 +48,8 @@ class CricketSeriesMixin:
         series_id = self._cricket_series_id(league)
         if not series_id:
             return [], False
-        default = self._client.get_cricket_season(series_id)
+        with league_scope(league):
+            default = self._client.get_cricket_season(series_id)
         payloads = [default] if default else []
         complete = default is not None
         # The default slate is often only one match, but supplies the authoritative
@@ -58,7 +60,8 @@ class CricketSeriesMixin:
                 if match:
                     years = years | {int(match[1])}
         for year in sorted(years):
-            payload = self._client.get_cricket_season(series_id, year)
+            with league_scope(league):
+                payload = self._client.get_cricket_season(series_id, year)
             if payload is not None:
                 payloads.append(payload)
             else:
@@ -89,7 +92,8 @@ class CricketSeriesMixin:
 
     def _get_cricket_series_teams(self, league: str) -> list[Team]:
         series_id = self._cricket_series_id(league)
-        payload = self._client.get_cricket_season(series_id) if series_id else None
+        with league_scope(league):
+            payload = self._client.get_cricket_season(series_id) if series_id else None
         teams = []
         for raw in (payload or {}).get("teams") or []:
             if (raw.get("name") or "").strip().upper() in {"TBA", "TBC", "TBD"}:
