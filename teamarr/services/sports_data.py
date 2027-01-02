@@ -78,6 +78,7 @@ def _espn_summary_interval(event: Event, now: datetime) -> int:
             return 1800
     return REFRESH_COALESCE_TTL
 
+
 # Negative-cache marker for get_event. A failed provider fetch must also be
 # cached: the refresh coalesce marker only skips the cache *delete*, so without
 # a negative entry every per-channel refresh of an event whose summary fetch
@@ -91,6 +92,11 @@ _EVENT_NOT_FOUND = {"__event_not_found__": True}
 # ~250+ `espn:teams` calls per hourly run. Cached with CACHE_TTL_NEGATIVE so
 # a team that comes back into season is picked up within a few hours.
 _NOT_FOUND = {"__not_found__": True}
+
+# Marker on a cached TeamStats entry: the rank was not looked up because the
+# reading template asked for records only. A later rank-dependent read
+# consults the polls instead of taking the blank rank for an answer.
+RANK_UNCHECKED = "__rank_unchecked__"
 
 
 # Sentinel distinguishing "no usable cache entry" from a legitimately cached
@@ -1060,40 +1066,97 @@ class SportsDataService:
             },
         )
 
-    def get_team_stats(self, team_id: str, league: str) -> TeamStats | None:
-        """Get detailed team statistics."""
+    def get_team_stats(
+        self, team_id: str, league: str, *, record: bool = True, rank: bool = True
+    ) -> TeamStats | None:
+        """Get the team statistics a template can read.
+
+        ``record`` asks for the provider's per-team payload (record, streak,
+        conference, scoring averages); ``rank`` for the team's rank, which
+        comes from the league's polls — a request of its own (#710). A
+        template that reads neither does not call this. Each part is fetched
+        only when asked for, and a rank asked for after a record-only read
+        is still looked up rather than served blank from that read's entry.
+        """
         cache_key = make_cache_key("stats", league, team_id)
         with self._cache.lock_key(cache_key):
-            return self._get_or_fetch_team_stats(team_id, league, cache_key)
+            return self._get_or_fetch_team_stats(team_id, league, cache_key, record, rank)
 
     def _get_or_fetch_team_stats(
-        self, team_id: str, league: str, cache_key: str
+        self, team_id: str, league: str, cache_key: str, record: bool, rank: bool
     ) -> TeamStats | None:
         cached = self._cache.get(cache_key)
         if cached is not None:
             if cached == _NOT_FOUND:
-                logger.debug("[CACHE_HIT] %s (negative)", cache_key)
-                return None
+                # The negative entry records a payload read that found
+                # nothing — it says nothing about the polls, which are a
+                # separate request. A rank asked from a missed payload is
+                # still looked up rather than served blank (#1349); the
+                # record itself stays absent.
+                return self._rank_only_from_polls(team_id, league, rank)
             try:
-                return dict_to_stats(cached)
+                stats = dict_to_stats(cached)
             except (KeyError, TypeError) as e:
                 logger.warning("[CACHE_ERROR] Deserialization failed: %s", e)
+            else:
+                # An entry cached by a record-only read has no rank because
+                # the polls were never consulted, not because the team is
+                # unranked.
+                if rank and stats.rank is None and cached.get(RANK_UNCHECKED):
+                    # The poll has its own cache. Overlay it without extending
+                    # the lifetime of the cached record.
+                    return self._with_rank(stats, team_id, league)
+                return stats
+
+        if not record and self.get_provider_name(league) == "espn":
+            # Ranking only, on the one provider whose team payload never
+            # carries a rank (#710): the polls answer it by themselves.
+            # Nothing is cached here — the result is not a full TeamStats.
+            return self._rank_only_from_polls(team_id, league, rank)
 
         # Fetch from provider
         for provider in self._providers:
             if provider.supports_league(league):
                 stats = provider.get_team_stats(team_id, league)
                 if stats:
-                    if stats.rank is None:
-                        rank = self.get_rankings(league).get(team_id)
-                        if rank:
-                            stats = replace(stats, rank=rank)
+                    if rank and stats.rank is None:
+                        stats = self._with_rank(stats, team_id, league)
                     stats = self._with_group_names(stats, league)
                     # Keep a snapshot separate from the provider result.
-                    self._cache.set(cache_key, stats_to_dict(stats), CACHE_TTL_TEAM_STATS)
+                    self._cache.set(
+                        cache_key,
+                        {
+                            **stats_to_dict(stats),
+                            RANK_UNCHECKED: not rank and stats.rank is None,
+                        },
+                        CACHE_TTL_TEAM_STATS,
+                    )
                     return stats
         self._cache.set(cache_key, _NOT_FOUND, CACHE_TTL_NEGATIVE)
+        # The payload found nothing usable. The negative entry covers that
+        # read alone; the polls may still carry a rank, and the record —
+        # which they do not publish — stays absent rather than 0-0.
+        return self._rank_only_from_polls(team_id, league, rank)
+
+    def _rank_only_from_polls(self, team_id: str, league: str, rank: bool) -> TeamStats | None:
+        """The rank the polls carry, for a read that asks for no payload.
+
+        ESPN's per-team payload never carries a rank (#710), so a missed or
+        skipped payload read leaves the record empty instead of 0-0 while the
+        polls still answer the rank. Other providers publish the rank on the
+        payload itself, so a missed payload read leaves nothing to answer
+        with. Nothing is cached here — the result is not a full TeamStats.
+        """
+        if rank and self.get_provider_name(league) == "espn":
+            found = self.get_rankings(league).get(team_id)
+            if found:
+                return TeamStats(record="", rank=found)
         return None
+
+    def _with_rank(self, stats: TeamStats, team_id: str, league: str) -> TeamStats:
+        """``stats`` with ``rank`` filled from the league's polls."""
+        rank = self.get_rankings(league).get(team_id)
+        return replace(stats, rank=rank) if rank else stats
 
     @staticmethod
     def _with_group_names(stats: TeamStats, league: str) -> TeamStats:

@@ -11,7 +11,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from teamarr.consumers.filler.generator import FillerGenerator
-from teamarr.core.types import Event, EventStatus, Team
+from teamarr.core.types import Event, EventStatus, Team, TemplateConfig
 from teamarr.services import league_mappings as lm
 from teamarr.templates.context import TeamChannelContext
 from teamarr.templates.context_builder import ContextBuilder
@@ -63,7 +63,7 @@ class _Service:
     def __init__(self) -> None:
         self.stats_asked: set[tuple[str, str]] = set()
 
-    def get_team_stats(self, team_id: str, league: str):
+    def get_team_stats(self, team_id: str, league: str, *, record=True, rank=True):
         self.stats_asked.add((team_id, league))
         return None
 
@@ -144,14 +144,18 @@ class TestEventProgrammeOnATeamChannel:
 
 class TestGeneratorPassesTheEventLeague:
     def test_team_epg_builds_each_game_with_its_own_league(self):
-        from teamarr.consumers.team_epg import TeamEPGGenerator
+        from teamarr.consumers.team_epg import TeamEPGGenerator, TeamEPGOptions
 
         generator = TeamEPGGenerator.__new__(TeamEPGGenerator)
         generator._context_builder = MagicMock()
         generator._event_to_programme = MagicMock(return_value=None)
         event = _event("ucl-1", CUP, "Bayern Munich")
-        options = MagicMock()
-        options.template = object()
+        # The template is what render_event reads its demand from.
+        options = TeamEPGOptions(
+            template=TemplateConfig(
+                title_format="{team_name}", description_format="", subtitle_format=""
+            )
+        )
 
         generator.render_event(
             event,
@@ -172,8 +176,8 @@ class TestFillerOpponentStats:
         filler = FillerGenerator.__new__(FillerGenerator)
         asked: list[tuple[str, str]] = []
 
-        def record(event, team_id, league):
-            asked.append((event.id, league))
+        def record(event, team_id, league, demand, position):
+            asked.append((event.id, league, position))
             return MagicMock()
 
         filler._build_game_context = record
@@ -188,7 +192,7 @@ class TestFillerOpponentStats:
             last_event=_event("epl-1", PRIMARY, "Chelsea"),
         )
 
-        assert asked == [("ucl-1", CUP), ("epl-1", PRIMARY)]
+        assert asked == [("ucl-1", CUP, "next"), ("epl-1", PRIMARY, "last")]
 
 
 class TestFillerNamesTheGameItFrames:

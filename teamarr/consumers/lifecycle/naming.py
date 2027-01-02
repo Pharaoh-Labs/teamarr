@@ -12,6 +12,7 @@ from teamarr.consumers.event_epg import POSTPONED_LABEL, is_event_postponed
 from teamarr.core import Event
 from teamarr.database.channels import keyword_display_value
 from teamarr.templates.conditions import get_condition_selector
+from teamarr.templates.stats_usage import NOTHING, TemplateDemand, analyse
 from teamarr.utilities.art_url import apply_art_base_url
 
 from ._host import _LifecycleHost
@@ -37,6 +38,13 @@ FEED_TEMPLATE_VARS = frozenset(
         "broadcast_feed_team_abbrev",
     }
 )
+
+
+def event_format_demand(template_str: str | None) -> TemplateDemand:
+    """What one event channel name or logo format can read."""
+    if not template_str:
+        return NOTHING
+    return analyse((template_str,))
 
 
 class ChannelNaming(_LifecycleHost):
@@ -120,6 +128,7 @@ class ChannelNaming(_LifecycleHost):
         # Unknown variables stay literal (e.g., {bad_var}) so user can identify issues
         base_name = self._resolve_template(
             name_format,
+            event_format_demand(name_format),
             event,
             extra_vars,
             card_segment=segment,
@@ -264,11 +273,14 @@ class ChannelNaming(_LifecycleHost):
             if not conds and hasattr(template, "get"):
                 conds = template.get("conditional_descriptions")
             if conds:
+                # Only the rows are evaluated here; whichever logo text wins
+                # is resolved below with its own demand.
                 context = self._context_builder.build_for_event(
                     event=event,
                     team_id=event.home_team.id if event.home_team else "",
                     league=event.league,
                     card_segment=segment,
+                    demand=analyse((), conds),
                 )
                 context.feed_team = feed_team
                 selector = get_condition_selector()
@@ -294,6 +306,7 @@ class ChannelNaming(_LifecycleHost):
                 }
                 resolved = self._resolve_template(
                     logo_url,
+                    event_format_demand(logo_url),
                     event,
                     extra_vars,
                     card_segment=segment,
@@ -312,6 +325,7 @@ class ChannelNaming(_LifecycleHost):
     def _resolve_template(
         self,
         template_str: str,
+        demand: TemplateDemand,
         event: Event,
         extra_variables: dict[str, str] | None = None,
         card_segment: str | None = None,
@@ -323,6 +337,8 @@ class ChannelNaming(_LifecycleHost):
 
         Args:
             template_str: Template string with {variable} placeholders
+            demand: What ``template_str`` can read; statistics and the
+                days-ahead preview are fetched only when it asks for them
             event: Event to extract context from
             extra_variables: Optional dict of additional variables to resolve
                 (e.g., {"exception_keyword": "Spanish"})
@@ -342,6 +358,7 @@ class ChannelNaming(_LifecycleHost):
             team_id=event.home_team.id if event.home_team else "",
             league=event.league,
             card_segment=card_segment,
+            demand=demand,
         )
         context.feed_team = feed_team
         return self._resolver.resolve(template_str, context)

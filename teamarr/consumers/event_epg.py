@@ -24,7 +24,7 @@ from teamarr.services import SportsDataService
 from teamarr.templates.conditions import get_condition_selector
 from teamarr.templates.context_builder import ContextBuilder
 from teamarr.templates.resolver import TemplateResolver
-from teamarr.templates.stats_usage import needs_team_stats
+from teamarr.templates.stats_usage import TemplateDemand, programme_demand
 from teamarr.utilities.event_status import event_end_time, event_programme_start
 from teamarr.utilities.sports import (
     get_effective_duration,
@@ -105,19 +105,14 @@ def prepend_postponed_label(text: str | None, event: Event, enabled: bool) -> st
     return f"{POSTPONED_LABEL}{text}"
 
 
-def _needs_team_stats(template: EventTemplateConfig) -> bool:
-    return needs_team_stats(
-        (
-            template.title_format,
-            template.subtitle_format,
-            template.description_format,
-            template.channel_name_format,
-            template.program_art_url,
-            template.event_channel_logo_url,
-            *template.xmltv_categories,
-        ),
-        template.conditional_descriptions,
-    )
+def _template_demand(template, *, channel_fields: bool = False) -> TemplateDemand:
+    """What the programme template being rendered can read.
+
+    ``channel_fields`` covers an event template's channel name and logo,
+    which are resolved against the same context as the programme. The
+    conditional logo rows are part of ``conditional_descriptions`` already.
+    """
+    return programme_demand(template, channel_fields=channel_fields)
 
 
 class EventEPGGenerator:
@@ -163,6 +158,7 @@ class EventEPGGenerator:
 
         programmes = []
         channels = []
+        demand = _template_demand(options.template, channel_fields=True)
 
         for event in all_events:
             channel_id = f"{channel_prefix}-{event.id}"
@@ -172,7 +168,7 @@ class EventEPGGenerator:
                 event=event,
                 team_id=event.home_team.id,
                 league=event.league,
-                include_stats=_needs_team_stats(options.template),
+                demand=demand,
             )
 
             # Generate channel name from template
@@ -235,7 +231,7 @@ class EventEPGGenerator:
             event=event,
             team_id=event.home_team.id,
             league=league,
-            include_stats=_needs_team_stats(options.template),
+            demand=_template_demand(options.template),
         )
 
         return self._event_to_programme(event, context, channel_id, options)
@@ -469,6 +465,10 @@ class EventEPGGenerator:
 
         programmes = []
         channels = []
+        # Demand per effective template. Keyed by object identity, which is
+        # stable for the loop: every template here is held by a match or by
+        # the options for its whole duration.
+        demands: dict[int, TemplateDemand] = {}
 
         for match in matched_streams:
             stream = match.get("stream", {})
@@ -484,6 +484,11 @@ class EventEPGGenerator:
 
             # Use per-event template if provided (sport/league-specific), otherwise use default
             event_template = match.get("_event_template") or options.template
+            if id(event_template) not in demands:
+                demands[id(event_template)] = _template_demand(
+                    event_template, channel_fields=True
+                )
+            demand = demands[id(event_template)]
 
             # Resolve {exception_keyword} if annotated (parity with lifecycle path)
             exception_keyword = match.get("_exception_keyword")
@@ -508,7 +513,7 @@ class EventEPGGenerator:
                 team_id=event.home_team.id,
                 league=event.league,
                 card_segment=segment,
-                include_stats=_needs_team_stats(event_template),
+                demand=demand,
             )
             context.feed_team = feed_team
             context.extra_vars = {"exception_keyword": keyword_value}

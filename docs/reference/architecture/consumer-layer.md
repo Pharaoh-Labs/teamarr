@@ -235,7 +235,7 @@ For EPG-matched linear streams, membership in a channel is **time-windowed** so 
 | `get_events(league, date)` | 8h (30d if all final) | All events for a league on a date |
 | `get_team_schedule(team_id, league)` | 8h | Team's upcoming schedule |
 | `get_team(team_id, league)` | 24h | Team metadata |
-| `get_team_stats(team_id, league)` | 4h | Record, standings |
+| `get_team_stats(team_id, league, record=, rank=)` | 4h | Record, standings; each part read only when the template asks for it |
 | `get_single_event(event_id, league)` | 30m | Live event with scores |
 
 ## Stream Ordering

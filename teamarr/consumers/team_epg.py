@@ -19,6 +19,12 @@ from teamarr.services import SportsDataService
 from teamarr.templates.conditions import get_condition_selector
 from teamarr.templates.context_builder import ContextBuilder
 from teamarr.templates.resolver import TemplateResolver
+from teamarr.templates.stats_usage import (
+    NOTHING,
+    TemplateDemand,
+    programme_demand,
+    team_filler_demand,
+)
 from teamarr.utilities.call_metrics import carry_attempt_context
 from teamarr.utilities.event_status import (
     event_end_time,
@@ -75,6 +81,23 @@ class TeamEPGOptions:
     @property
     def days_ahead(self) -> int:
         return self.output_days_ahead
+
+
+def _template_demand(
+    template: TemplateConfig | None, filler_config=None, *, with_filler: bool = True
+) -> TemplateDemand:
+    """What the team's effective template can read while rendering.
+
+    The programme fields and conditional rows, plus the filler registers the
+    template enables. A disabled register never renders, so it asks for
+    nothing.
+    """
+    if template is None:
+        return NOTHING
+    demand = programme_demand(template)
+    if with_filler and filler_config is not None:
+        demand |= team_filler_demand(filler_config)
+    return demand
 
 
 class TeamEPGGenerator:
@@ -170,7 +193,11 @@ class TeamEPGGenerator:
         if not options.template:
             return None
         context = self._context_builder.build_for_event(
-            event, team_id, event.league or league, team_league=league
+            event,
+            team_id,
+            event.league or league,
+            team_league=league,
+            demand=_template_demand(options.template, with_filler=False),
         )
         return self._event_to_programme(event, context, channel_id, logo_url, options)
 
@@ -271,8 +298,16 @@ class TeamEPGGenerator:
                             seen_event_ids.add(event.id)
                             all_events.append(event)
 
-        # Fetch team stats once for all events
-        team_stats = self._service.get_team_stats(team_id, league)
+        # Fetch team stats once for all events, but only when the effective
+        # template (programme fields, conditional rows, enabled filler) can
+        # read them. A names-and-times guide asks for none.
+        filler_config = self._load_filler_config(options) if options.filler_enabled else None
+        demand = _template_demand(options.template, filler_config)
+        team_stats = None
+        if demand.team_stats:
+            team_stats = self._service.get_team_stats(
+                team_id, league, record=demand.record, rank=demand.rank
+            )
 
         # Sort events by time to determine next/last relationships
         sorted_events = sorted(all_events, key=lambda e: e.start_time)
@@ -352,6 +387,7 @@ class TeamEPGGenerator:
                 team_stats=team_stats,
                 next_event=sorted_events[i + 1] if i + 1 < len(sorted_events) else None,
                 last_event=sorted_events[i - 1] if i > 0 else None,
+                demand=demand,
             )
 
             # Generate programme with template resolution
@@ -383,6 +419,8 @@ class TeamEPGGenerator:
                 logo_url=logo_url,
                 team_stats=team_stats,
                 options=options,
+                filler_config=filler_config,
+                demand=demand,
             )
             programmes.extend(filler_programmes)
 
@@ -529,6 +567,8 @@ class TeamEPGGenerator:
         logo_url: str | None,
         team_stats,
         options: TeamEPGOptions,
+        filler_config=None,
+        demand: TemplateDemand = NOTHING,
     ) -> list[Programme]:
         """Generate filler programmes for gaps between events.
 
@@ -552,9 +592,6 @@ class TeamEPGGenerator:
             prepend_postponed_label=options.prepend_postponed_label,
         )
 
-        # Load filler config from database if template_id is set
-        filler_config = self._load_filler_config(options)
-
         # Skip filler generation if no template loaded
         if filler_config is None:
             return []
@@ -571,6 +608,7 @@ class TeamEPGGenerator:
             team_stats=team_stats,
             options=filler_options,
             config=filler_config,
+            demand=demand,
         )
 
     def _load_filler_config(self, options: TeamEPGOptions):

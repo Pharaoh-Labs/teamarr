@@ -169,6 +169,45 @@ The context builder assembles a `TemplateContext` from events and team data:
 | `GameContext` (.last) | Last completed game | `.last` suffix vars |
 | `TeamStats` | Season record, standings, streak | `ALL` vars |
 
+## Template Demand
+
+A context carries two kinds of data that cost an extra ESPN read: the teams'
+statistics (one per team, plus the league poll when a rank is shown) and the
+days-ahead preview (one summary per future game). `templates/stats_usage.py`
+works out from the template alone which of those reads rendering can make —
+the `TemplateDemand` — and the context builder makes only those.
+
+The demand is read from the effective template, never from a source's
+template id: the format fields, the conditional rows (a row counts because it
+can win; a default row's condition is never evaluated), the XMLTV categories,
+and the filler registers that are enabled. Each variable counts at its
+suffix position: `{game_preview.next}` asks for the next game's preview only,
+and `{result_text.last}` asks for nothing, because a result is already on
+the event.
+
+A statistics variable also counts for the side whose statistics it reads.
+`{team_record}` counts for the followed team alone, `{opponent_record.next}`
+for the next game's opponent alone, and a perspective name
+(`{home_team_record}`) or a matchup condition for both sides, because whose
+statistics they read depends on the game's perspective.
+
+Rank is separated from the rest of the statistics because it comes from a
+different request. A template that shows only records never reads the league
+poll, and one that shows only a rank never reads the team payload. A
+record-only read leaves a mark on its cache entry, so a later rank-dependent
+template still reads the poll instead of showing a blank rank. A payload
+read that finds nothing is negative-cached, but that miss covers the payload
+alone: on ESPN the polls still answer a rank asked from it, and the record
+stays absent rather than 0-0.
+
+Unknown dependencies keep the old behaviour: a caller that passes no demand
+(the editor preview, `build_context_for_event`) fetches everything, as
+before.
+
+Registry sweeps in `tests/templates/test_template_demand.py` fail when a
+variable or condition starts reading statistics or preview fields without
+being classified.
+
 ## Three Parallel Resolution Paths
 
 Template resolution happens in three places that **must stay in sync** (channel creation, channel sync, EPG generation) — see [Consumer Layer](consumer-layer#channel-lifecycle) for the table.

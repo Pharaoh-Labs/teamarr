@@ -24,8 +24,9 @@ from teamarr.core import Event, Programme, TeamStats
 from teamarr.services import SportsDataService
 from teamarr.templates.conditions import get_condition_selector
 from teamarr.templates.context import GameContext, TeamChannelContext, TemplateContext
-from teamarr.templates.context_builder import ContextBuilder
+from teamarr.templates.context_builder import CURRENT, LAST, NEXT, ContextBuilder
 from teamarr.templates.resolver import TemplateResolver
+from teamarr.templates.stats_usage import EVERYTHING, TemplateDemand
 from teamarr.utilities.call_metrics import Consumer, consumer_scope
 from teamarr.utilities.event_status import event_end_time, event_programme_start
 from teamarr.utilities.sports import get_sport_duration, get_sport_from_league
@@ -80,6 +81,7 @@ class FillerGenerator:
         team_stats: TeamStats | None = None,
         options: FillerOptions | None = None,
         config: FillerConfig | None = None,
+        demand: TemplateDemand = EVERYTHING,
     ) -> list[Programme]:
         """Generate filler programmes for gaps between events.
 
@@ -148,6 +150,7 @@ class FillerGenerator:
                 options=options,
                 config=config,
                 epg_start=epg_start,
+                demand=demand,
             )
             fillers.extend(day_fillers)
             current_date += timedelta(days=1)
@@ -171,6 +174,7 @@ class FillerGenerator:
         options: FillerOptions,
         config: FillerConfig,
         epg_start: datetime,
+        demand: TemplateDemand = EVERYTHING,
     ) -> list[Programme]:
         """Generate fillers for a single day."""
         from zoneinfo import ZoneInfo
@@ -237,6 +241,7 @@ class FillerGenerator:
                     options=options,
                     config=config,
                     tz=tz,
+                    demand=demand,
                 )
             )
         else:
@@ -255,6 +260,7 @@ class FillerGenerator:
                     options=options,
                     config=config,
                     tz=tz,
+                    demand=demand,
                 )
             )
 
@@ -275,6 +281,7 @@ class FillerGenerator:
         options: FillerOptions,
         config: FillerConfig,
         tz,  # ZoneInfo - timezone for midnight crossing detection
+        demand: TemplateDemand = EVERYTHING,
     ) -> list[Programme]:
         """Generate fillers for a day with games."""
         fillers: list[Programme] = []
@@ -304,6 +311,7 @@ class FillerGenerator:
                     next_event=first_game,
                     last_event=last_past_event,
                     framed_event=first_game,
+                    demand=demand,
                 )
 
                 pregame_progs = self._create_filler_programmes(
@@ -347,6 +355,7 @@ class FillerGenerator:
                     next_event=next_game,
                     last_event=last_game,
                     framed_event=last_game,
+                    demand=demand,
                 )
 
                 postgame_progs = self._create_filler_programmes(
@@ -377,6 +386,7 @@ class FillerGenerator:
         options: FillerOptions,
         config: FillerConfig,
         tz=None,  # ZoneInfo - timezone for time alignment
+        demand: TemplateDemand = EVERYTHING,
     ) -> list[Programme]:
         """Generate fillers for a day with no games."""
         fillers: list[Programme] = []
@@ -397,6 +407,7 @@ class FillerGenerator:
                             next_event=next_future_event,
                             last_event=prev_day_last_event,
                             framed_event=prev_day_last_event,
+                            demand=demand,
                         )
                         postgame_progs = self._create_filler_programmes(
                             start_dt=day_start,
@@ -424,6 +435,7 @@ class FillerGenerator:
                 team_stats=team_stats,
                 next_event=next_future_event,
                 last_event=last_past_event or prev_day_last_event,
+                demand=demand,
             )
 
             idle_progs = self._create_filler_programmes(
@@ -659,6 +671,7 @@ class FillerGenerator:
         next_event: Event | None = None,
         last_event: Event | None = None,
         framed_event: Event | None = None,
+        demand: TemplateDemand = EVERYTHING,
     ) -> TemplateContext:
         """Build template context for filler content.
 
@@ -685,7 +698,11 @@ class FillerGenerator:
             # The game's own league (#1220): it is where the opponent's
             # stats live when the team follows several leagues.
             next_game = self._build_game_context(
-                next_event, team_config.team_id, next_event.league or team_config.league
+                next_event,
+                team_config.team_id,
+                next_event.league or team_config.league,
+                demand,
+                NEXT,
             )
             logger.debug(
                 f"Built next_game context: opponent={next_game.opponent.name if next_game.opponent else 'None'}, "  # noqa: E501
@@ -695,7 +712,11 @@ class FillerGenerator:
         last_game = None
         if last_event:
             last_game = self._build_game_context(
-                last_event, team_config.team_id, last_event.league or team_config.league
+                last_event,
+                team_config.team_id,
+                last_event.league or team_config.league,
+                demand,
+                LAST,
             )
 
         return TemplateContext(
@@ -706,16 +727,25 @@ class FillerGenerator:
             last_game=last_game,
         )
 
-    def _build_game_context(self, event: Event, team_id: str, league: str) -> GameContext:
+    def _build_game_context(
+        self,
+        event: Event,
+        team_id: str,
+        league: str,
+        demand: TemplateDemand = EVERYTHING,
+        position: str = CURRENT,
+    ) -> GameContext:
         """Build GameContext for a single event.
 
-        Uses ContextBuilder to fetch opponent stats for proper template resolution.
+        Uses ContextBuilder, which fetches the opponent's statistics and the
+        days-ahead preview only where ``demand`` asks for them.
         """
-        # Use ContextBuilder which fetches opponent stats with caching
         return self._context_builder._build_game_context(
             event=event,
             team_id=team_id,
             league=league,
+            demand=demand,
+            position=position,
         )
 
     def _estimate_event_end(self, event: Event) -> datetime:
