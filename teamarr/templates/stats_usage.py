@@ -65,6 +65,79 @@ _OPPONENT_CONDITIONS = {
     "is_top_ten_matchup",
     "is_conference_game",
 }
+# The one condition whose statistics read is answered by the opponent alone;
+# the other opponent conditions (matchup, conference) evaluate both sides.
+_OPPONENT_ONLY_CONDITIONS = {"is_ranked_opponent"}
+# Statistics variables that read only the followed team's own payload
+# (``ctx.team_stats``) — every team-perspective name, including the
+# team-perspective ranked article name.
+_OWN_STATS_VARIABLES = frozenset(
+    {
+        "team_record",
+        "team_wins",
+        "team_losses",
+        "team_ties",
+        "team_win_pct",
+        "home_record",
+        "away_record",
+        "home_win_pct",
+        "away_win_pct",
+        "streak",
+        "streak_length",
+        "streak_type",
+        "win_streak",
+        "loss_streak",
+        "team_rank",
+        "team_rank_display",
+        "is_ranked",
+        "team_name_ranked_the",
+        "college_conference",
+        "college_conference_abbrev",
+        "pro_conference",
+        "pro_conference_abbrev",
+        "pro_division",
+        "games_back",
+        "playoff_seed",
+        "team_ppg",
+        "team_papg",
+    }
+)
+# Statistics variables that read only the game's opponent
+# (``game_ctx.opponent_stats``), including the opponent's ranked article
+# name. They carry the suffix position: ``{opponent_record.next}`` reads
+# the NEXT game's opponent alone.
+_OPPONENT_STATS_VARIABLES = frozenset(
+    {
+        "opponent_record",
+        "opponent_wins",
+        "opponent_losses",
+        "opponent_ties",
+        "opponent_win_pct",
+        "opponent_streak",
+        "opponent_streak_length",
+        "opponent_streak_type",
+        "opponent_win_streak",
+        "opponent_loss_streak",
+        "opponent_rank",
+        "opponent_rank_display",
+        "opponent_is_ranked",
+        "opponent_ranked_the",
+        "opponent_college_conference",
+        "opponent_college_conference_abbrev",
+        "opponent_pro_conference",
+        "opponent_pro_conference_abbrev",
+        "opponent_pro_division",
+        "opponent_games_back",
+        "opponent_playoff_seed",
+        "opponent_ppg",
+        "opponent_papg",
+    }
+)
+# Everything else in a statistics category — the ``home_team_*``/
+# ``away_team_*`` pairs and the matchup variables — reads whichever side the
+# game's perspective names, so it keeps both reads. The registry sweep in
+# tests/templates/test_template_demand.py holds these three classifications
+# honest against what each extractor actually reads.
 # Variables that read fields the days-ahead preview enrichment overlays
 # (``game_preview`` and GENERATED_PREVIEW_FIELDS) — directly, or through the
 # generated-preview prose builder.
@@ -98,16 +171,21 @@ _PREVIEW_CONDITIONS = {"has_preview", "has_generated_preview", "has_structured_p
 class TemplateDemand:
     """Optional reads an effective template can make while rendering.
 
-    ``record``: a per-team statistics payload beyond the rank is read.
-    ``rank``: a rank is read; it comes from the league's poll, a distinct
-    request from the per-team payload.
-    ``opponent_stats``: the positions whose opponent's statistics are read.
-    ``preview``: the positions whose event needs days-ahead preview enrichment.
+    ``record``: the followed team's per-team statistics payload beyond the
+    rank is read. ``rank``: the followed team's rank is read; it comes from
+    the league's poll, a distinct request from the per-team payload.
+    ``opponent_record``/``opponent_rank``: the positions whose opponent's
+    record or rank is read — ``{team_record}`` costs the team's payload
+    alone, ``{opponent_record.next}`` the next game's opponent's alone, and
+    a perspective variable (``{home_team_record}``) both sides.
+    ``preview``: the positions whose event needs days-ahead preview
+    enrichment.
     """
 
     record: bool = False
     rank: bool = False
-    opponent_stats: AbstractSet[str] = frozenset()
+    opponent_record: AbstractSet[str] = frozenset()
+    opponent_rank: AbstractSet[str] = frozenset()
     preview: AbstractSet[str] = frozenset()
 
     @property
@@ -117,10 +195,16 @@ class TemplateDemand:
 
     @property
     def any_stats(self) -> bool:
-        return self.team_stats or bool(self.opponent_stats)
+        return self.team_stats or bool(self.opponent_record) or bool(self.opponent_rank)
 
     def needs_opponent_stats(self, position: str = CURRENT) -> bool:
-        return position in self.opponent_stats
+        return position in self.opponent_record or position in self.opponent_rank
+
+    def needs_opponent_record(self, position: str = CURRENT) -> bool:
+        return position in self.opponent_record
+
+    def needs_opponent_rank(self, position: str = CURRENT) -> bool:
+        return position in self.opponent_rank
 
     def needs_preview(self, position: str = CURRENT) -> bool:
         return position in self.preview
@@ -129,7 +213,8 @@ class TemplateDemand:
         return TemplateDemand(
             record=self.record or other.record,
             rank=self.rank or other.rank,
-            opponent_stats=self.opponent_stats | other.opponent_stats,
+            opponent_record=self.opponent_record | other.opponent_record,
+            opponent_rank=self.opponent_rank | other.opponent_rank,
             preview=self.preview | other.preview,
         )
 
@@ -138,7 +223,8 @@ NOTHING = TemplateDemand()
 EVERYTHING = TemplateDemand(
     record=True,
     rank=True,
-    opponent_stats=frozenset(ALL_POSITIONS),
+    opponent_record=frozenset(ALL_POSITIONS),
+    opponent_rank=frozenset(ALL_POSITIONS),
     preview=frozenset(ALL_POSITIONS),
 )
 
@@ -149,25 +235,41 @@ class _Demand:
     def __init__(self) -> None:
         self.record = False
         self.rank = False
-        self.opponent_stats: set[str] = set()
+        self.opponent_record: set[str] = set()
+        self.opponent_rank: set[str] = set()
         self.preview: set[str] = set()
 
     def variable(self, token: str) -> None:
         name, _, suffix = token.partition(".")
         if suffix not in ALL_POSITIONS:
             return
+        if name in _PREVIEW_VARIABLES:
+            self.preview.add(suffix)
         definition = get_registry().get(name)
         category = definition.category if definition else None
         ranked_name = name in _RANKED_NAMES
-        if ranked_name or (category is not None and category in _STATS_CATEGORIES):
-            # A ranked article name is registered outside the statistics
-            # categories and reads the rank alone.
-            reads_rank = ranked_name or category is Category.RANKINGS
-            self.rank = self.rank or reads_rank
-            self.record = self.record or not reads_rank
-            self.opponent_stats.add(suffix)
-        if name in _PREVIEW_VARIABLES:
-            self.preview.add(suffix)
+        if not (ranked_name or (category is not None and category in _STATS_CATEGORIES)):
+            return
+        # A ranked article name is registered outside the statistics
+        # categories and reads the rank alone.
+        reads_rank = ranked_name or category is Category.RANKINGS
+        if name in _OPPONENT_STATS_VARIABLES:
+            # The opponent's payload or poll answers it alone; the team's
+            # own statistics are never read.
+            self._opponent(reads_rank, suffix)
+            return
+        if name not in _OWN_STATS_VARIABLES:
+            # A perspective name ({home_team_record}) or a matchup variable:
+            # whose statistics it reads depends on the game's perspective,
+            # so both sides are kept.
+            self._opponent(reads_rank, suffix)
+        if reads_rank:
+            self.rank = True
+        else:
+            self.record = True
+
+    def _opponent(self, reads_rank: bool, position: str) -> None:
+        (self.opponent_rank if reads_rank else self.opponent_record).add(position)
 
     def text(self, value: str | None) -> None:
         for token in extract_variables(value or ""):
@@ -175,10 +277,19 @@ class _Demand:
 
     def condition(self, condition: str | None, position: str) -> None:
         if condition in _STATS_CONDITIONS:
-            self.record = self.record or condition not in _RANK_CONDITIONS
-            self.rank = self.rank or condition in _RANK_CONDITIONS
             if condition in _OPPONENT_CONDITIONS:
-                self.opponent_stats.add(position)
+                reads_rank = condition in _RANK_CONDITIONS
+                self._opponent(reads_rank, position)
+                if condition not in _OPPONENT_ONLY_CONDITIONS:
+                    # A matchup or conference condition evaluates both sides.
+                    if reads_rank:
+                        self.rank = True
+                    else:
+                        self.record = True
+            elif condition in _RANK_CONDITIONS:
+                self.rank = True
+            else:
+                self.record = True
         if condition in _PREVIEW_CONDITIONS:
             self.preview.add(position)
 
@@ -197,7 +308,8 @@ class _Demand:
         return TemplateDemand(
             record=self.record,
             rank=self.rank,
-            opponent_stats=frozenset(self.opponent_stats),
+            opponent_record=frozenset(self.opponent_record),
+            opponent_rank=frozenset(self.opponent_rank),
             preview=frozenset(self.preview),
         )
 

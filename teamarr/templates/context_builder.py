@@ -239,7 +239,12 @@ class ContextBuilder:
         if demand.needs_opponent_stats(position) and supports_team_stats(
             opponent.id, event.sport, league, event.provider
         ):
-            opponent_stats = self._get_team_stats(opponent.id, league, demand.record, demand.rank)
+            opponent_stats = self._get_team_stats(
+                opponent.id,
+                league,
+                record=demand.needs_opponent_record(position),
+                rank=demand.needs_opponent_rank(position),
+            )
 
         # Convert odds data to Odds dataclass
         odds = self._build_odds(event.odds_data, is_home) if event.odds_data else None

@@ -183,14 +183,22 @@ can win; a default row's condition is never evaluated), the XMLTV categories,
 and the filler registers that are enabled. Each variable counts at its
 suffix position: `{game_preview.next}` asks for the next game's preview only,
 and `{result_text.last}` asks for nothing, because a result is already on
-the event. A variable in a statistics category counts for the team's own
-statistics and for that game's opponent.
+the event.
+
+A statistics variable also counts for the side whose statistics it reads.
+`{team_record}` counts for the followed team alone, `{opponent_record.next}`
+for the next game's opponent alone, and a perspective name
+(`{home_team_record}`) or a matchup condition for both sides, because whose
+statistics they read depends on the game's perspective.
 
 Rank is separated from the rest of the statistics because it comes from a
 different request. A template that shows only records never reads the league
 poll, and one that shows only a rank never reads the team payload. A
 record-only read leaves a mark on its cache entry, so a later rank-dependent
-template still reads the poll instead of showing a blank rank.
+template still reads the poll instead of showing a blank rank. A payload
+read that finds nothing is negative-cached, but that miss covers the payload
+alone: on ESPN the polls still answer a rank asked from it, and the record
+stays absent rather than 0-0.
 
 Unknown dependencies keep the old behaviour: a caller that passes no demand
 (the editor preview, `build_context_for_event`) fetches everything, as

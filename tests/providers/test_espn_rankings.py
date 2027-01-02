@@ -13,7 +13,7 @@ from unittest.mock import MagicMock
 from teamarr.core.types import TeamStats
 from teamarr.providers.espn.provider import ESPNProvider
 from teamarr.services.sports_data import SportsDataService
-from teamarr.utilities.cache import CACHE_TTL_RANKINGS
+from teamarr.utilities.cache import CACHE_TTL_NEGATIVE, CACHE_TTL_RANKINGS
 from tests.fakes import FakeCache
 
 FRESH = (datetime.now(UTC) - timedelta(days=3)).strftime("%Y-%m-%dT%H:%MZ")
@@ -168,3 +168,57 @@ class TestServiceEnrichment:
         service.get_team_stats("194", "ncaaf")
         ttls = {key: ttl for key, _, ttl in service._cache.set_calls}
         assert ttls["rankings:ncaaf"] == CACHE_TTL_RANKINGS
+
+
+class TestRecordMissIndependence:
+    """A payload read that finds nothing must not blank a rank the polls carry.
+
+    ESPN's payload has no usable record for the team, so the read is
+    negative-cached — but that miss records a failed payload read only. The
+    polls are a separate request with their own cache, and a rank asked from
+    a missed payload is still looked up; the record stays absent, never 0-0.
+    """
+
+    def _service(self, rankings):
+        provider = MagicMock()
+        provider.name = "espn"
+        provider.supports_league.return_value = True
+        provider.get_team_stats.return_value = None  # the payload misses
+        provider.get_rankings.return_value = rankings
+        service = SportsDataService(providers=[provider])
+        service._cache = FakeCache()
+        return service, provider
+
+    def test_a_record_miss_still_answers_the_rank_from_the_polls(self):
+        service, provider = self._service({"194": 4})
+        stats = service.get_team_stats("194", "ncaaf", record=True, rank=True)
+        assert stats == TeamStats(record="", rank=4)
+        provider.get_team_stats.assert_called_once()
+
+    def test_rank_only_read_after_a_miss_consults_the_poll_once(self):
+        service, provider = self._service({"194": 4})
+        assert service.get_team_stats("194", "ncaaf", record=True, rank=False) is None
+        stats = service.get_team_stats("194", "ncaaf", record=False, rank=True)
+        assert stats == TeamStats(record="", rank=4)
+        assert provider.get_team_stats.call_count == 1  # not re-read
+        assert provider.get_rankings.call_count == 1
+
+    def test_record_only_read_stays_none_after_the_miss(self):
+        service, provider = self._service({"194": 4})
+        assert service.get_team_stats("194", "ncaaf", record=True, rank=False) is None
+        assert service.get_team_stats("194", "ncaaf", record=True, rank=False) is None
+        assert provider.get_team_stats.call_count == 1  # the negative entry serves it
+
+    def test_unranked_miss_stays_none(self):
+        service, _ = self._service({})
+        assert service.get_team_stats("194", "ncaaf", record=True, rank=True) is None
+
+    def test_miss_and_poll_keep_their_own_ttls(self):
+        service, _ = self._service({"194": 4})
+        service.get_team_stats("194", "ncaaf", record=True, rank=True)
+        service.get_team_stats("194", "ncaaf", record=False, rank=True)
+        sets = {}
+        for key, value, ttl in service._cache.set_calls:
+            sets.setdefault(key, []).append((value, ttl))
+        assert sets["stats:ncaaf:194"] == [({"__not_found__": True}, CACHE_TTL_NEGATIVE)]
+        assert sets["rankings:ncaaf"] == [({"194": 4}, CACHE_TTL_RANKINGS)]

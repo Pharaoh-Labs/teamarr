@@ -18,6 +18,8 @@ from teamarr.templates.conditions import ConditionEvaluator
 from teamarr.templates.context import GameContext, TeamChannelContext, TemplateContext
 from teamarr.templates.stats_usage import (
     _OPPONENT_CONDITIONS,
+    _OPPONENT_STATS_VARIABLES,
+    _OWN_STATS_VARIABLES,
     _PREVIEW_CONDITIONS,
     _PREVIEW_VARIABLES,
     _RANK_CONDITIONS,
@@ -72,17 +74,20 @@ def test_scores_and_results_are_facts_already_on_the_event():
 @pytest.mark.parametrize(
     ("token", "expected"),
     [
-        ("{team_record}", TemplateDemand(record=True, opponent_stats={CURRENT})),
-        ("{opponent_record.next}", TemplateDemand(record=True, opponent_stats={NEXT})),
-        ("{home_team_rank.last}", TemplateDemand(rank=True, opponent_stats={LAST})),
-        ("{home_team_ranked_the}", TemplateDemand(rank=True, opponent_stats={CURRENT})),
+        # The team's own record costs its payload alone, not the opponent's.
+        ("{team_record}", TemplateDemand(record=True)),
+        ("{opponent_record.next}", TemplateDemand(opponent_record={NEXT})),
+        # A perspective name reads whichever side the game puts the followed
+        # team on, so both sides stay.
+        ("{home_team_rank.last}", TemplateDemand(rank=True, opponent_rank={LAST})),
+        ("{home_team_ranked_the}", TemplateDemand(rank=True, opponent_rank={CURRENT})),
         ("{game_preview}", TemplateDemand(preview={CURRENT})),
         ("{game_preview.next}", TemplateDemand(preview={NEXT})),
         ("{generated_preview.last}", TemplateDemand(preview={LAST})),
         # Reads the event's record first and the team's statistics after.
         (
             "{home_team_record}",
-            TemplateDemand(record=True, opponent_stats={CURRENT}, preview={CURRENT}),
+            TemplateDemand(record=True, opponent_record={CURRENT}, preview={CURRENT}),
         ),
     ],
 )
@@ -90,9 +95,21 @@ def test_variables_demand_at_their_position(token, expected):
     assert analyse((token,)) == expected
 
 
+def test_opponent_side_variables_fetch_the_opponent_alone():
+    demand = analyse(("{opponent_streak.last}", "{opponent_rank}", "{opponent_ppg.next}"))
+    assert demand == TemplateDemand(opponent_record={LAST, NEXT}, opponent_rank={CURRENT})
+    assert not demand.team_stats
+
+
+def test_own_side_variables_fetch_the_team_alone():
+    demand = analyse(("{team_record}", "{streak}", "{team_rank_display}", "{home_record}"))
+    assert demand == TemplateDemand(record=True, rank=True)
+    assert not demand.needs_opponent_stats(CURRENT)
+
+
 def test_demand_unions_across_fields():
     assert analyse(("{team_record}",)) | analyse(("{game_preview.next}",)) == TemplateDemand(
-        record=True, opponent_stats={CURRENT}, preview={NEXT}
+        record=True, preview={NEXT}
     )
 
 
@@ -109,13 +126,13 @@ def test_conditional_rows_count_because_they_can_win():
         {"priority": 100, "template": "{team_name} vs {opponent}"},
     ]
     assert analyse((), rows) == TemplateDemand(
-        record=True, rank=True, opponent_stats={CURRENT}, preview={CURRENT}
+        record=True, rank=True, opponent_record={CURRENT}, preview={CURRENT}
     )
 
 
 def test_default_row_condition_is_not_evaluated_but_its_text_is_read():
     rows = [{"condition": "is_ranked", "priority": 100, "template": "{team_record}"}]
-    assert analyse((), rows) == TemplateDemand(record=True, opponent_stats={CURRENT})
+    assert analyse((), rows) == TemplateDemand(record=True)
 
 
 def test_rows_that_can_never_be_selected_demand_nothing():
@@ -128,9 +145,7 @@ def test_rows_that_can_never_be_selected_demand_nothing():
 
 def test_row_conditions_attach_to_the_game_they_are_evaluated_against():
     rows = [{"condition": "is_ranked_opponent", "priority": 10, "template": "{opponent}"}]
-    assert analyse((), rows, condition_position=LAST) == TemplateDemand(
-        rank=True, opponent_stats={LAST}
-    )
+    assert analyse((), rows, condition_position=LAST) == TemplateDemand(opponent_rank={LAST})
 
 
 def test_needs_team_stats_keeps_its_meaning():
@@ -152,7 +167,7 @@ def test_programme_demand_covers_art_categories_rows_and_channel_fields():
         ]
 
     assert programme_demand(Template()) == TemplateDemand(
-        record=True, rank=True, preview={CURRENT}, opponent_stats={CURRENT}
+        record=True, rank=True, preview={CURRENT}, opponent_rank={CURRENT}
     )
     with_channel = programme_demand(Template(), channel_fields=True)
     assert with_channel.rank and with_channel.preview == {CURRENT}
@@ -179,11 +194,11 @@ def test_team_filler_demand_reads_enabled_registers_only():
         return replace(base, **overrides)
 
     demand = team_filler_demand(config())
-    assert demand == TemplateDemand(record=True, opponent_stats={NEXT}, preview={NEXT})
+    assert demand == TemplateDemand(record=True, opponent_record={NEXT}, preview={NEXT})
 
     everything = team_filler_demand(config(postgame_enabled=True, idle_enabled=True))
     assert everything == TemplateDemand(
-        record=True, rank=True, opponent_stats={CURRENT, NEXT}, preview={NEXT}
+        record=True, rank=True, opponent_record={NEXT}, preview={NEXT}
     )
 
 
@@ -196,7 +211,7 @@ def test_team_filler_rows_evaluate_against_their_reference_game():
         pregame_template=FillerTemplate(title="Up next"),
         pregame_rows=[{"condition": "is_ranked_opponent", "priority": 10, "template": "Ranked"}],
     )
-    assert team_filler_demand(config) == TemplateDemand(rank=True, opponent_stats={NEXT})
+    assert team_filler_demand(config) == TemplateDemand(opponent_rank={NEXT})
 
 
 def test_event_filler_demand_honours_the_window():
@@ -211,7 +226,7 @@ def test_event_filler_demand_honours_the_window():
         preview={CURRENT}
     )
     assert event_filler_demand(config, pregame=False, postgame=True) == TemplateDemand(
-        record=True, opponent_stats={CURRENT}, preview={CURRENT}
+        record=True, opponent_record={CURRENT}, preview={CURRENT}
     )
     assert event_filler_demand(config, pregame=False, postgame=False) == NOTHING
 
@@ -267,12 +282,15 @@ FULL_STATS = TeamStats(
     papg=19.5,
 )
 RANK_ONLY = TeamStats(record="", rank=7)
+LOSS_STREAK_STATS = replace(FULL_STATS, streak="L2", streak_count=-2)
+# A variable reads the streak family when either direction changes its output.
+STATS_STUBS = (FULL_STATS, LOSS_STREAK_STATS)
 
 
-def _context(team_stats=None, opponent_stats=None, event=None):
+def _context(team_stats=None, opponent_stats=None, event=None, *, team_id="3"):
     game = GameContext(
         event=event or _event(),
-        is_home=True,
+        is_home=event.home_team.id == team_id if event else team_id == "3",
         team=_team("3", "Detroit Lions"),
         opponent=_team("4", "Chicago Bears"),
         opponent_stats=opponent_stats,
@@ -280,7 +298,7 @@ def _context(team_stats=None, opponent_stats=None, event=None):
     return TemplateContext(
         game_context=game,
         team_config=TeamChannelContext(
-            team_id="3", league="nfl", sport="football", team_name="Detroit Lions"
+            team_id=team_id, league="nfl", sport="football", team_name="Detroit Lions"
         ),
         team_stats=team_stats,
     )
@@ -306,6 +324,73 @@ def test_only_classified_variables_read_team_statistics(definition):
     bare = _extract(definition, _context())
     assert _extract(definition, _context(team_stats=FULL_STATS)) == bare
     assert _extract(definition, _context(opponent_stats=FULL_STATS)) == bare
+
+
+def _reads_side(definition, team_id):
+    """Whether filling one side changes the extractor's output, per perspective.
+
+    Returns (reads_own, reads_opponent, reads_both) for the perspective of
+    ``team_id`` — the Lions sit home, the Bears away. Each side is probed
+    with both streak directions so W/L-specific variables read as reads.
+    """
+    bare = _extract(definition, _context(team_id=team_id))
+
+    def changed(**stats):
+        return _extract(definition, _context(team_id=team_id, **stats)) != bare
+
+    own = any(changed(team_stats=s) for s in STATS_STUBS)
+    opp = any(changed(opponent_stats=s) for s in STATS_STUBS)
+    both = any(changed(team_stats=s, opponent_stats=s) for s in STATS_STUBS)
+    return own, opp, both
+
+
+@pytest.mark.parametrize(
+    "definition",
+    [d for d in get_registry().all_variables() if _reads_stats(d.name)],
+    ids=lambda d: d.name,
+)
+def test_classified_variables_read_their_declared_side(definition):
+    """Each statistics variable fetches the side whose statistics it reads.
+
+    Own-side variables read the team's payload from either perspective;
+    opponent-side ones the game's opponent from either perspective; the
+    perspective pairs ({home_team_record}, {away_team_rank}, …) and matchup
+    variables switch sides with the perspective or need both at once — the
+    conservative middle that keeps both reads.
+    """
+    name = definition.name
+    home = _reads_side(definition, "3")
+    away = _reads_side(definition, "4")
+    pure_own = all(own and not opp for own, opp, _ in (home, away))
+    pure_opponent = all(opp and not own for own, opp, _ in (home, away))
+    if name in _OWN_STATS_VARIABLES:
+        assert pure_own, (name, home, away)
+    elif name in _OPPONENT_STATS_VARIABLES:
+        assert pure_opponent, (name, home, away)
+    else:
+        # Perspective pair or matchup: it must read in both perspectives, and
+        # its behaviour must not collapse to one declared side.
+        assert not pure_own and not pure_opponent, (name, home, away)
+        assert all(both for _, _, both in (home, away)) or home[:2] != away[:2], (
+            name,
+            home,
+            away,
+        )
+
+
+@pytest.mark.parametrize("condition", sorted(_STATS_CONDITIONS))
+def test_stats_conditions_demand_the_sides_they_read(condition):
+    """A condition's demand names the side whose statistics it evaluates."""
+    demand = analyse((), [{"condition": condition, "priority": 10, "template": "x"}])
+    if condition in _OPPONENT_CONDITIONS:
+        assert demand.needs_opponent_stats(CURRENT)
+        if condition in _RANK_CONDITIONS:
+            assert demand.opponent_rank and not demand.opponent_record
+        else:
+            assert demand.opponent_record and not demand.opponent_rank
+    else:
+        assert not demand.needs_opponent_stats(CURRENT)
+        assert demand.team_stats
 
 
 @pytest.mark.parametrize("definition", get_registry().all_variables(), ids=lambda d: d.name)
@@ -357,4 +442,5 @@ def test_conditions_that_read_optional_data_are_classified(condition):
 
 def test_everything_and_nothing_are_the_two_extremes():
     assert EVERYTHING.team_stats and EVERYTHING.needs_preview(LAST)
+    assert EVERYTHING.needs_opponent_record(NEXT) and EVERYTHING.needs_opponent_rank(LAST)
     assert NOTHING == TemplateDemand()

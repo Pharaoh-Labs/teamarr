@@ -41,6 +41,7 @@ from teamarr.providers.espn import ESPNProvider
 from teamarr.services.sports_data import SportsDataService
 from teamarr.templates.stats_usage import EVERYTHING
 from teamarr.utilities import call_metrics as metrics
+from teamarr.utilities.cache import CACHE_TTL_NEGATIVE, CACHE_TTL_RANKINGS
 from tests.fakes import FakeCache
 from tests.providers.test_espn_http_attempts import _nfl_payloads
 
@@ -511,10 +512,11 @@ def test_disabled_filler_costs_nothing_and_an_enabled_row_costs_its_read(
         filler=FillerConfig(**{**filler.__dict__, "postgame_enabled": True}),
     )
     gated_enabled = _team_generate(_service(monkeypatch), enabled)
-    # The team's own payload, and one read for each opponent a built context
-    # holds as its last game: the Browns and the Chargers behind the two
-    # programmes, the Chargers and the Bengals behind the two postgame fillers.
-    assert sorted(script.team_ids()) == sorted([RAVENS[0], BROWNS[0], CHARGERS[0], BENGALS[0]])
+    # One read for each opponent a built context holds as its last game —
+    # the Browns and the Chargers behind the two programmes, the Chargers
+    # and the Bengals behind the two postgame fillers. The followed team's
+    # own payload is never read: the row names the opponent alone.
+    assert sorted(script.team_ids()) == sorted([BROWNS[0], CHARGERS[0], BENGALS[0]])
     assert all(send.consumer == "team_stats" for send in script.of("teams"))
     assert script.summary_ids(consumer="template_preview") == []
     postgame = [p for p in gated_enabled if p.title == "After the game"]
@@ -531,10 +533,13 @@ def test_disabled_filler_costs_nothing_and_an_enabled_row_costs_its_read(
     assert not [p for p in gated_disabled if p.title == "After the game"]
 
 
-def _wolverines_service(transport, monkeypatch, clock):
+def _wolverines_service(transport, monkeypatch, clock, *, record="10-2"):
     script = Script()
     clock.install(script)
-    script.teams[MICHIGAN[0]] = _team_payload(record="10-2")
+    if record is not None:
+        script.teams[MICHIGAN[0]] = _team_payload(record=record)
+    # None leaves Michigan unscripted: the wire answers with a payload whose
+    # record list is empty, which the provider reads as no usable record.
     script.rankings["college-football"] = _polls({MICHIGAN[0]: 4})
     transport(script)
     service = _service(monkeypatch)
@@ -546,12 +551,12 @@ def test_records_only_then_a_ranking_condition_on_the_same_cache(
     transport, monkeypatch, isolated_db, clock
 ):
     script, service, event = _wolverines_service(transport, monkeypatch, clock)
-    both = sorted([MICHIGAN[0], OHIO_STATE[0]])
 
-    # Records only: each team's payload, and no poll read.
+    # Records only: the followed team's payload, the opponent untouched, no
+    # poll read.
     records = _render(service, event, _team_options("{team_record}"), MICHIGAN[0], "ncaaf")
     assert records.title == "10-2"
-    assert sorted(script.team_ids()) == both
+    assert script.team_ids() == [MICHIGAN[0]]
     assert script.of("rankings") == []
 
     # A rank-dependent row on the same cache: the poll is read now, neither
@@ -569,7 +574,7 @@ def test_records_only_then_a_ranking_condition_on_the_same_cache(
     )
     programme = _render(service, event, ranked, MICHIGAN[0], "ncaaf")
     assert programme.title == "No. 4 Michigan Wolverines"
-    assert sorted(script.team_ids()) == both
+    assert script.team_ids() == [MICHIGAN[0]]
     assert len(script.of("rankings")) == 1
     stats = service.get_team_stats(MICHIGAN[0], "ncaaf")
     assert stats is not None and stats.rank == 4
@@ -584,10 +589,11 @@ def test_rank_only_then_records_read_the_poll_once(transport, monkeypatch, isola
     assert len(script.of("rankings")) == 1
     assert script.team_ids() == []
 
-    # Then records: each payload is read once and the cached poll fills the rank.
+    # Then records: the team's own payload is read once, the opponent's not
+    # at all, and the cached poll fills the rank.
     records = _render(service, event, _team_options("{team_record}"), MICHIGAN[0], "ncaaf")
     assert records.title == "10-2"
-    assert sorted(script.team_ids()) == sorted([MICHIGAN[0], OHIO_STATE[0]])
+    assert script.team_ids() == [MICHIGAN[0]]
     assert len(script.of("rankings")) == 1
     stats = service.get_team_stats(MICHIGAN[0], "ncaaf")
     assert stats is not None and stats.rank == 4
@@ -612,8 +618,192 @@ def test_one_context_builder_never_answers_a_fuller_read_with_a_partial_one(
     assert render("{team_rank_display}").title == "#4"
     # The rank-only result above carries no record; this template wants both.
     assert render("{team_record} {team_rank_display}").title == "10-2 #4"
-    assert sorted(script.team_ids()) == sorted([MICHIGAN[0], OHIO_STATE[0]])
+    assert script.team_ids() == [MICHIGAN[0]]
     assert len(script.of("rankings")) == 1
+
+
+# --- record misses stay independent of the poll -------------------------------
+
+
+def test_rank_survives_a_record_miss_across_rerenders(transport, monkeypatch, isolated_db, clock):
+    """Rank-only → record-only → rank-only on one cache: both ranks show #4.
+
+    The team payload answers with no usable record, so its read is
+    negative-cached; that miss says nothing about the polls, which stay
+    cached and keep answering the rank. The record itself stays absent —
+    never a 0-0 — and neither cache entry is written again.
+    """
+    script, service, event = _wolverines_service(transport, monkeypatch, clock, record=None)
+
+    rank = _render(service, event, _team_options("{team_rank_display}"), MICHIGAN[0], "ncaaf")
+    assert rank.title == "#4"
+    assert script.team_ids() == []
+    assert len(script.of("rankings")) == 1
+
+    record = _render(service, event, _team_options("{team_record}"), MICHIGAN[0], "ncaaf")
+    assert record.title == ""
+    assert script.team_ids() == [MICHIGAN[0]]
+    assert len(script.of("rankings")) == 1
+
+    rank_again = _render(service, event, _team_options("{team_rank_display}"), MICHIGAN[0], "ncaaf")
+    assert rank_again.title == "#4"
+    assert script.team_ids() == [MICHIGAN[0]]
+    assert len(script.of("rankings")) == 1
+    negated = [
+        (value.get("__not_found__", False), ttl)
+        for key, value, ttl in service._cache.set_calls
+        if key == f"stats:ncaaf:{MICHIGAN[0]}"
+    ]
+    assert negated == [(True, CACHE_TTL_NEGATIVE)]
+    polls = [ttl for key, _, ttl in service._cache.set_calls if key == "rankings:ncaaf"]
+    assert polls == [CACHE_TTL_RANKINGS]
+
+
+def test_a_record_miss_does_not_blank_a_later_rank(transport, monkeypatch, isolated_db, clock):
+    """Record-first: the miss is negative-cached, the rank still shows #4."""
+    script, service, event = _wolverines_service(transport, monkeypatch, clock, record=None)
+
+    record = _render(service, event, _team_options("{team_record}"), MICHIGAN[0], "ncaaf")
+    assert record.title == ""
+    assert script.team_ids() == [MICHIGAN[0]]
+
+    rank = _render(service, event, _team_options("{team_rank_display}"), MICHIGAN[0], "ncaaf")
+    assert rank.title == "#4"
+    assert len(script.of("rankings")) == 1
+    assert script.team_ids() == [MICHIGAN[0]]
+
+    # The negative entry still serves the payload read: nothing is sent again.
+    script.clear()
+    record_again = _render(service, event, _team_options("{team_record}"), MICHIGAN[0], "ncaaf")
+    assert record_again.title == ""
+    assert script.sends == []
+
+
+def test_a_template_reading_both_survives_a_record_miss(transport, monkeypatch, isolated_db, clock):
+    """{team_record} {team_rank_display} over a missed payload: #4, no 0-0."""
+    script, service, event = _wolverines_service(transport, monkeypatch, clock, record=None)
+
+    both = _render(
+        service, event, _team_options("{team_record} {team_rank_display}"), MICHIGAN[0], "ncaaf"
+    )
+    assert both.title == "#4"
+    assert script.team_ids() == [MICHIGAN[0]]
+    assert len(script.of("rankings")) == 1
+    # And the caches behind it keep their shape: the payload stays negative,
+    # the poll stays cached, a rerender sends nothing.
+    script.clear()
+    again = _render(
+        service, event, _team_options("{team_record} {team_rank_display}"), MICHIGAN[0], "ncaaf"
+    )
+    assert again.title == "#4"
+    assert script.sends == []
+
+
+# --- whose statistics a variable reads ----------------------------------------
+
+
+def test_own_and_opponent_records_fetch_their_own_side(transport, monkeypatch, isolated_db, clock):
+    """{team_record} costs the followed team's payload alone; {opponent_record}
+    the game opponent's alone — from the home and the away perspective alike.
+    A perspective variable ({home_team_record}) keeps both sides."""
+    script = Script()
+    clock.install(script)
+    transport(script)
+    game = clock.competitions[Schedule.LAST]  # Ravens host the Browns
+
+    def render(title, team_id):
+        # A fresh service per render — one cache, so the sends counted are
+        # the sends this template alone costs.
+        service = _service(monkeypatch)
+        programme = _render(service, _event(service, game), _team_options(title), team_id, "nfl")
+        sends = sorted(script.team_ids())
+        script.clear()
+        return programme, sends
+
+    own_home, own_home_sends = render("{team_record}", RAVENS[0])
+    assert own_home.title == "10-2"
+    assert own_home_sends == [RAVENS[0]]
+
+    own_away, own_away_sends = render("{team_record}", BROWNS[0])
+    assert own_away.title == "3-9"
+    assert own_away_sends == [BROWNS[0]]
+
+    opp_home, opp_home_sends = render("{opponent_record}", RAVENS[0])
+    assert opp_home.title == "3-9"
+    assert opp_home_sends == [BROWNS[0]]
+
+    opp_away, opp_away_sends = render("{opponent_record}", BROWNS[0])
+    assert opp_away.title == "10-2"
+    assert opp_away_sends == [RAVENS[0]]
+
+    persp, persp_sends = render("{home_team_record} v {away_team_record}", RAVENS[0])
+    assert persp.title == "10-2 v 3-9"
+    assert persp_sends == sorted([RAVENS[0], BROWNS[0]])
+
+
+def test_opponent_record_next_fetches_only_the_next_opponent(
+    transport, monkeypatch, isolated_db, clock
+):
+    """{opponent_record.next} costs one payload — the Bengals, the next game's
+    opponent — and neither the followed team nor the current game's."""
+    script = Script()
+    clock.install(script)
+    transport(script)
+    gated = _team_generate(_service(monkeypatch), _team_options("{opponent_record.next}"))
+    assert script.team_ids() == [BENGALS[0]]
+    assert all(send.consumer == "team_stats" for send in script.of("teams"))
+    # The Bengals game is the next game: its programme renders the opponent's
+    # record there; the current game's programme has no next record to show.
+    assert len([p for p in gated if p.title == "8-3"]) == 1
+    assert not [p for p in gated if p.title == "5-6"]
+
+    script.clear()
+    monkeypatch.setattr("teamarr.consumers.team_epg._template_demand", lambda *a, **k: EVERYTHING)
+    forced = _team_generate(_service(monkeypatch), _team_options("{opponent_record.next}"))
+    assert _shape(gated) == _shape(forced)
+
+
+def test_conditions_fetch_the_sides_they_evaluate(transport, monkeypatch, isolated_db, clock):
+    """An opponent-only rank condition is answered by the poll alone; a
+    condition that reads both sides fetches both payloads and no poll."""
+    script = Script()
+    clock.install(script)
+    script.teams[MICHIGAN[0]] = _team_payload(record="10-2")
+    script.teams[OHIO_STATE[0]] = _team_payload(record="10-2", streak=1)
+    script.rankings["college-football"] = _polls({MICHIGAN[0]: 4, OHIO_STATE[0]: 9})
+    transport(script)
+    game = _competition("900", datetime.now(UTC) + timedelta(days=1), MICHIGAN, OHIO_STATE)
+
+    def options_with(condition):
+        return TeamEPGOptions(
+            template=TemplateConfig(
+                title_format="{team_name}",
+                subtitle_format="",
+                description_format="",
+                conditional_descriptions=[
+                    {"condition": condition, "priority": 10, "title": "{opponent} are ranked"}
+                ],
+            ),
+            filler_config=NO_FILLER,
+        )
+
+    event = _event(_service(monkeypatch), game, "ncaaf")
+    opponent_only = _render(
+        _service(monkeypatch), event, options_with("is_ranked_opponent"), MICHIGAN[0], "ncaaf"
+    )
+    assert opponent_only.title == "Ohio State Buckeyes are ranked"
+    assert script.team_ids() == []
+    assert len(script.of("rankings")) == 1
+
+    script.clear()
+    service = _service(monkeypatch)
+    event = _event(service, game, "ncaaf")
+    both_sides = _render(service, event, options_with("is_conference_game"), MICHIGAN[0], "ncaaf")
+    assert sorted(script.team_ids()) == sorted([MICHIGAN[0], OHIO_STATE[0]])
+    assert script.of("rankings") == []
+    # Neither side carries conference data, so the row loses and the default
+    # title stands.
+    assert both_sides.title == "Michigan Wolverines"
 
 
 # --- event channels -----------------------------------------------------------

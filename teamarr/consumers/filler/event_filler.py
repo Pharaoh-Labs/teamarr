@@ -445,13 +445,18 @@ class EventFillerGenerator:
             team_short_name=event.home_team.short_name,
         )
 
-        def stats_for(team_id: str, wanted: bool) -> TeamStats | None:
+        def stats_for(team_id: str, wanted: bool, record: bool, rank: bool) -> TeamStats | None:
             if wanted and supports_team_stats(team_id, event.sport, event.league, event.provider):
-                return self._get_team_stats(team_id, event.league, demand.record, demand.rank)
+                return self._get_team_stats(team_id, event.league, record, rank)
             return None
 
-        home_stats = stats_for(event.home_team.id, demand.team_stats)
-        away_stats = stats_for(event.away_team.id, demand.needs_opponent_stats())
+        home_stats = stats_for(event.home_team.id, demand.team_stats, demand.record, demand.rank)
+        away_stats = stats_for(
+            event.away_team.id,
+            demand.needs_opponent_stats(),
+            demand.needs_opponent_record(),
+            demand.needs_opponent_rank(),
+        )
 
         # Build odds from event data (home team perspective)
         odds = self._build_odds(event.odds_data, is_home=True) if event.odds_data else None

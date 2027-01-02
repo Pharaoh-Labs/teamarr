@@ -78,6 +78,7 @@ def _espn_summary_interval(event: Event, now: datetime) -> int:
             return 1800
     return REFRESH_COALESCE_TTL
 
+
 # Negative-cache marker for get_event. A failed provider fetch must also be
 # cached: the refresh coalesce marker only skips the cache *delete*, so without
 # a negative entry every per-channel refresh of an event whose summary fetch
@@ -1087,8 +1088,12 @@ class SportsDataService:
         cached = self._cache.get(cache_key)
         if cached is not None:
             if cached == _NOT_FOUND:
-                logger.debug("[CACHE_HIT] %s (negative)", cache_key)
-                return None
+                # The negative entry records a payload read that found
+                # nothing — it says nothing about the polls, which are a
+                # separate request. A rank asked from a missed payload is
+                # still looked up rather than served blank (#1349); the
+                # record itself stays absent.
+                return self._rank_only_from_polls(team_id, league, rank)
             try:
                 stats = dict_to_stats(cached)
             except (KeyError, TypeError) as e:
@@ -1107,8 +1112,7 @@ class SportsDataService:
             # Ranking only, on the one provider whose team payload never
             # carries a rank (#710): the polls answer it by themselves.
             # Nothing is cached here — the result is not a full TeamStats.
-            found = self.get_rankings(league).get(team_id)
-            return TeamStats(record="", rank=found) if found else None
+            return self._rank_only_from_polls(team_id, league, rank)
 
         # Fetch from provider
         for provider in self._providers:
@@ -1129,6 +1133,24 @@ class SportsDataService:
                     )
                     return stats
         self._cache.set(cache_key, _NOT_FOUND, CACHE_TTL_NEGATIVE)
+        # The payload found nothing usable. The negative entry covers that
+        # read alone; the polls may still carry a rank, and the record —
+        # which they do not publish — stays absent rather than 0-0.
+        return self._rank_only_from_polls(team_id, league, rank)
+
+    def _rank_only_from_polls(self, team_id: str, league: str, rank: bool) -> TeamStats | None:
+        """The rank the polls carry, for a read that asks for no payload.
+
+        ESPN's per-team payload never carries a rank (#710), so a missed or
+        skipped payload read leaves the record empty instead of 0-0 while the
+        polls still answer the rank. Other providers publish the rank on the
+        payload itself, so a missed payload read leaves nothing to answer
+        with. Nothing is cached here — the result is not a full TeamStats.
+        """
+        if rank and self.get_provider_name(league) == "espn":
+            found = self.get_rankings(league).get(team_id)
+            if found:
+                return TeamStats(record="", rank=found)
         return None
 
     def _with_rank(self, stats: TeamStats, team_id: str, league: str) -> TeamStats:
