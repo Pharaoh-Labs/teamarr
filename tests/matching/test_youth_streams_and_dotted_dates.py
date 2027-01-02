@@ -56,7 +56,7 @@ def _event(eid, home, away, start, league="nhl", sport="hockey", name=None):
     )
 
 
-def _match(stream_name, events, league="nhl"):
+def _match(stream_name, events, league="nhl", day_first_dates=False):
     cache = MagicMock()
     cache.get.return_value = None
     cache.is_failed_cached.return_value = None
@@ -64,7 +64,7 @@ def _match(stream_name, events, league="nhl"):
     service.get_team_schedule.return_value = []
     matcher = make_team_matcher(service=service, cache=cache, include_leagues={league})
     return matcher.match_multi_league(
-        classified=classify_stream(stream_name),
+        classified=classify_stream(stream_name, day_first_dates=day_first_dates),
         enabled_leagues=[league],
         target_date=TODAY,
         group_id=1,
@@ -218,12 +218,18 @@ class TestWorldJuniorsStreams:
         return _event(eid, home, away, _at(TODAY, 19), league="iihf_juniors")
 
     def test_a_u20_stream_reaches_its_game(self):
-        """The reporter's stream, written with a separator the classifier knows."""
+        """The reporter's stream, written with a separator the classifier knows.
+
+        The source writes day/month, so it is read with that source setting (#1429).
+        Read month-first, the date is another day on every day up to the 12th
+        that differs from the month number, and the date gate refuses the game.
+        """
         game = self._game("se-fi", self.SWEDEN, self.FINLAND)
         result = _match(
             f"FI|MAX 4 - Sweden vs Finland U20 Men | Group Stage · 09:00 PM CET {TODAY:%d/%m}",
             [game],
             league="iihf_juniors",
+            day_first_dates=True,
         )
         assert result.is_matched and result.event.id == "se-fi"
 
